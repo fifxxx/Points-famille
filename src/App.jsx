@@ -17,6 +17,8 @@ const GAMES = [
   { id: "skyjo", name: "Skyjo", accent: "#4A7FE0", accentDark: "#2E4E93", icon: "🃏", tagline: "Le moins de points gagne" },
   { id: "skipbo", name: "Skip-Bo", accent: "#2E9E7E", accentDark: "#1D6A54", icon: "🂡", tagline: "Vide ta pioche en premier" },
   { id: "millebornes", name: "Mille Bornes", accent: "#C4432D", accentDark: "#8C2F1F", icon: "🏁", tagline: "Premier arrivé à 1000 bornes" },
+  { id: "molkky", name: "Molkky", accent: "#8B5E34", accentDark: "#5C3B1E", icon: "🪵", tagline: "Premier pile à 50 points" },
+  { id: "petanque", name: "Pétanque", accent: "#9C8A6B", accentDark: "#6B5B3E", icon: "⚫", tagline: "Premier à 13 points" },
 ];
 
 const YAMS_CATEGORIES = [
@@ -56,6 +58,25 @@ const ROUND_CONFIG = {
     unit: "bornes",
     targetHint: "Premier joueur à atteindre 1000 bornes : victoire immédiate !",
     endWhen: (totals) => Object.values(totals).some((v) => v >= 1000),
+  },
+  molkky: {
+    compare: "higher",
+    target: 50,
+    unit: "pts",
+    targetHint: "Premier pile à 50 points gagne. Un score qui dépasserait 50 fait retomber le total à 25.",
+    // Un lancer touchant une seule quille = son numéro (1-12). Plusieurs quilles = leur nombre.
+    reduce: (acc, v) => {
+      const next = acc + v;
+      return next > 50 ? 25 : next;
+    },
+    endWhen: (totals) => Object.values(totals).some((v) => v === 50),
+  },
+  petanque: {
+    compare: "higher",
+    target: 13,
+    unit: "pts",
+    targetHint: "Premier à 13 points gagne. Seule l'équipe qui remporte la mène marque des points (1 à 6).",
+    endWhen: (totals) => Object.values(totals).some((v) => v >= 13),
   },
 };
 
@@ -301,7 +322,7 @@ function ThemeToggle({ theme, onToggle }) {
 /* ---------- Écran d'accueil ---------- */
 
 function Home({ theme, activeGame, onPick, onResume, onAbandon, onHistory }) {
-  const rotations = [-3, 2, -2, 3];
+  const rotations = [-3, 2, -2, 3, -2, 2];
   return (
     <div className="max-w-3xl mx-auto px-5 py-10">
       <div className="text-center mb-8 anim-in">
@@ -633,7 +654,12 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
 
   function computeTotals(rs) {
     const t = Object.fromEntries(players.map((p) => [p.id, 0]));
-    rs.forEach((r) => players.forEach((p) => (t[p.id] += Number(r[p.id]) || 0)));
+    rs.forEach((r) =>
+      players.forEach((p) => {
+        const v = Number(r[p.id]) || 0;
+        t[p.id] = cfg.reduce ? cfg.reduce(t[p.id], v) : t[p.id] + v;
+      })
+    );
     return t;
   }
 
