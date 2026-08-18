@@ -1,0 +1,11 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Seul le document "scores-famille/partage" est accessible : c'est le
+    // cahier de scores commun. Pas d'authentification requise pour rester
+    // simple en usage familial — ne partage l'URL de l'appli qu'en privé.
+    match /scores-famille/partage {
+      allow read, write: if true;
+    }
+  }
+}
