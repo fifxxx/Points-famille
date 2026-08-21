@@ -30,10 +30,10 @@ const YAMS_CATEGORIES = [
   { key: "six", label: "Six", section: "upper" },
   { key: "brelan", label: "Brelan", section: "lower" },
   { key: "carre", label: "Carré", section: "lower" },
-  { key: "full", label: "Full", section: "lower" },
-  { key: "petite", label: "Petite suite", section: "lower" },
-  { key: "grande", label: "Grande suite", section: "lower" },
-  { key: "yams", label: "Yams", section: "lower" },
+  { key: "full", label: "Full", section: "lower", fixed: 25 },
+  { key: "petite", label: "Petite suite", section: "lower", fixed: 30 },
+  { key: "grande", label: "Grande suite", section: "lower", fixed: 40 },
+  { key: "yams", label: "Yams", section: "lower", fixed: 50 },
   { key: "chance", label: "Chance", section: "lower" },
 ];
 
@@ -222,7 +222,7 @@ export default function App() {
     persistHistory([entry, ...history]);
     persistActive(null);
     const winners = finishedGame.players.filter((p) => winnerIds.includes(p.id));
-    setCelebration({ winners, winnerText });
+    setCelebration({ winners, winnerText, finalScores, winnerIds });
   }
 
   function closeCelebration() {
@@ -544,6 +544,7 @@ function PlayerChip({ theme, player }) {
 function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
   const { players } = game;
   const scores = game.data.scores;
+  const [showDice, setShowDice] = useState(false);
 
   function setScore(playerId, catKey, value) {
     const next = {
@@ -583,6 +584,15 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
     <div className="pb-14">
       <Header theme={theme} game={game} onQuit={onQuit} />
       <div className="max-w-4xl mx-auto px-4 mt-5">
+        <div className="flex justify-center mb-4 anim-in">
+          <button
+            onClick={() => setShowDice(true)}
+            className="px-5 py-2 rounded-2xl font-display text-lg text-white shadow-lg"
+            style={{ background: "#96741F" }}
+          >
+            🎲 Lancer les dés
+          </button>
+        </div>
         <div className="rounded-2xl overflow-hidden anim-in" style={{ background: "#FAF3E4", border: "3px solid #D4A537" }}>
           <div className="grid" style={{ gridTemplateColumns: `1fr repeat(${players.length}, minmax(64px,1fr))` }}>
             <div className="p-2" />
@@ -594,8 +604,13 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
 
             {YAMS_CATEGORIES.map((cat, idx) => (
               <React.Fragment key={cat.key}>
-                <div className="px-3 py-2 text-sm font-bold flex items-center" style={{ color: "#5a5348", background: idx % 2 ? "#F3ECDA" : "transparent" }}>
+                <div className="px-3 py-2 text-sm font-bold flex items-center gap-1" style={{ color: "#5a5348", background: idx % 2 ? "#F3ECDA" : "transparent" }}>
                   {cat.label}
+                  {cat.fixed && (
+                    <span className="text-xs font-normal" style={{ color: "#96741F" }}>
+                      ({cat.fixed} pts)
+                    </span>
+                  )}
                 </div>
                 {players.map((p) => (
                   <div key={p.id} className="flex items-center justify-center border-l" style={{ background: idx % 2 ? "#F3ECDA" : "transparent", borderColor: "#E6D9B8" }}>
@@ -605,12 +620,20 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
                       onChange={(e) => setScore(p.id, cat.key, e.target.value)}
                       className="w-14 text-center py-2 outline-none bg-transparent font-bold"
                       style={{ color: "#22282A" }}
-                      placeholder="–"
+                      placeholder={cat.fixed ? String(cat.fixed) : "–"}
                     />
                   </div>
                 ))}
                 {cat.key === "six" && (
                   <>
+                    <div className="px-3 py-2 text-sm font-bold italic" style={{ color: "#96741F" }}>
+                      Sous-total
+                    </div>
+                    {players.map((p) => (
+                      <div key={p.id} className="flex items-center justify-center font-bold" style={{ color: "#96741F" }}>
+                        {upperSum(p.id)}
+                      </div>
+                    ))}
                     <div className="px-3 py-2 text-sm italic" style={{ color: "#96741F" }}>
                       Bonus si ≥ 63
                     </div>
@@ -639,6 +662,7 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
           Terminer la partie 🏆
         </button>
       </div>
+      {showDice && <DiceRoller onClose={() => setShowDice(false)} />}
     </div>
   );
 }
@@ -828,7 +852,87 @@ function History({ theme, history, onBack, onDelete }) {
   );
 }
 
-/* ---------- Animation de victoire (avatars qui rebondissent avec trace, façon solitaire) ---------- */
+/* ---------- Lanceur de dés (3 lancers, dés à conserver) ---------- */
+
+const DICE_FACES = ["", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
+
+function DiceRoller({ onClose }) {
+  const [dice, setDice] = useState([null, null, null, null, null]);
+  const [kept, setKept] = useState([false, false, false, false, false]);
+  const [rollsLeft, setRollsLeft] = useState(3);
+
+  function rollDice() {
+    if (rollsLeft <= 0) return;
+    setDice((prev) => prev.map((v, i) => (kept[i] ? v : Math.floor(Math.random() * 6) + 1)));
+    setRollsLeft((r) => r - 1);
+  }
+
+  function toggleKeep(i) {
+    if (dice[i] == null || rollsLeft === 0) return;
+    setKept((prev) => prev.map((k, idx) => (idx === i ? !k : k)));
+  }
+
+  function newTurn() {
+    setDice([null, null, null, null, null]);
+    setKept([false, false, false, false, false]);
+    setRollsLeft(3);
+  }
+
+  const hasRolled = dice.some((v) => v != null);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: "rgba(8,12,10,0.6)" }}>
+      <div className="anim-in rounded-3xl px-6 py-7 text-center shadow-2xl w-full" style={{ background: "#FAF3E4", maxWidth: 420 }}>
+        <div className="font-display text-2xl mb-1" style={{ color: "#22282A" }}>
+          🎲 Lancer de dés
+        </div>
+        <div className="text-sm mb-5" style={{ color: "#5a5348" }}>
+          {rollsLeft > 0
+            ? `${3 - rollsLeft === 0 ? "1er" : rollsLeft === 2 ? "2e" : "3e"} lancer disponible — touche un dé pour le conserver`
+            : "Lancers terminés — note ton score sur la feuille"}
+        </div>
+
+        <div className="flex justify-center gap-2 mb-6 flex-wrap">
+          {dice.map((v, i) => (
+            <button
+              key={i}
+              onClick={() => toggleKeep(i)}
+              disabled={v == null}
+              className="w-16 h-16 rounded-2xl flex items-center justify-center text-4xl transition-transform"
+              style={{
+                background: kept[i] ? "#D4A537" : "white",
+                border: `3px solid ${kept[i] ? "#96741F" : "#D8CDB2"}`,
+                transform: kept[i] ? "scale(1.05)" : "scale(1)",
+                color: "#22282A",
+              }}
+            >
+              {v == null ? "?" : DICE_FACES[v]}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <button
+            onClick={rollDice}
+            disabled={rollsLeft === 0}
+            className="w-full py-3 rounded-2xl font-display text-lg text-white transition-opacity"
+            style={{ background: "#96741F", opacity: rollsLeft === 0 ? 0.4 : 1 }}
+          >
+            {hasRolled ? `Relancer les dés non gardés (${rollsLeft} restant${rollsLeft > 1 ? "s" : ""})` : "Lancer les 5 dés"}
+          </button>
+          <div className="flex gap-2">
+            <button onClick={newTurn} className="flex-1 py-3 rounded-2xl font-bold" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+              Nouveau tour
+            </button>
+            <button onClick={onClose} className="flex-1 py-3 rounded-2xl font-display text-white" style={{ background: "#2E9E7E" }}>
+              Fermer
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function WinCelebration({ celebration, onClose }) {
   const canvasRef = useRef(null);
@@ -933,9 +1037,28 @@ function WinCelebration({ celebration, onClose }) {
             <div className="font-display text-2xl mb-1" style={{ color: "#22282A" }}>
               Victoire !
             </div>
-            <div className="font-body font-bold mb-6" style={{ color: "#5a5348" }}>
+            <div className="font-body font-bold mb-3" style={{ color: "#5a5348" }}>
               {celebration.winnerText}
             </div>
+            {celebration.finalScores && (
+              <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 mb-6">
+                {celebration.finalScores
+                  .slice()
+                  .sort((a, b) => b.score - a.score)
+                  .map((s) => {
+                    const isWinner = celebration.winnerIds?.includes(s.playerId);
+                    return (
+                      <span
+                        key={s.playerId}
+                        className={isWinner ? "text-sm font-bold" : "text-xs"}
+                        style={{ color: isWinner ? "#96741F" : "#9a9080" }}
+                      >
+                        {s.name} : {s.score}
+                      </span>
+                    );
+                  })}
+              </div>
+            )}
             <button onClick={onClose} className="px-6 py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#2E9E7E" }}>
               Retour à l'accueil
             </button>
