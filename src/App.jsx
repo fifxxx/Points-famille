@@ -141,17 +141,30 @@ export default function App() {
   const [firebaseError, setFirebaseError] = useState(null);
   const [view, setView] = useState("home");
   const [pendingGameId, setPendingGameId] = useState(null);
-  const [activeGame, setActiveGame] = useState(null);
+  const [activeGames, setActiveGames] = useState([]);
+  const [openGameId, setOpenGameId] = useState(null);
   const [history, setHistory] = useState([]);
   const [theme, setTheme] = useState(() => THEMES[localStorage.getItem("theme-pref") || "night"]);
   const [celebration, setCelebration] = useState(null);
+
+  const MAX_ACTIVE_GAMES = 3;
 
   useEffect(() => {
     const unsub = onSnapshot(
       sharedDocRef,
       (snap) => {
         const data = snap.data() || {};
-        setActiveGame(data.activeGame ?? null);
+        if (data.activeGames) {
+          // Nouveau format : plusieurs parties en cours.
+          setActiveGames(data.activeGames);
+        } else if (data.activeGame) {
+          // Ancien format (une seule partie en cours) : on migre sans rien perdre.
+          const migrated = [data.activeGame];
+          setActiveGames(migrated);
+          saveShared({ activeGames: migrated });
+        } else {
+          setActiveGames([]);
+        }
         setHistory(data.history ?? []);
         setReady(true);
       },
@@ -164,9 +177,9 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  const persistActive = useCallback((game) => {
-    setActiveGame(game);
-    saveShared({ activeGame: game });
+  const persistActiveGames = useCallback((games) => {
+    setActiveGames(games);
+    saveShared({ activeGames: games });
   }, []);
 
   const persistHistory = useCallback((h) => {
@@ -181,6 +194,7 @@ export default function App() {
   }
 
   function startSetup(gameId) {
+    if (activeGames.length >= MAX_ACTIVE_GAMES) return;
     setPendingGameId(gameId);
     setView("setup");
   }
@@ -196,16 +210,22 @@ export default function App() {
       data,
       startedAt: new Date().toISOString(),
     };
-    persistActive(game);
+    persistActiveGames([...activeGames, game]);
+    setOpenGameId(game.id);
     setView("game");
   }
 
-  function resumeActive() {
+  function resumeActive(id) {
+    setOpenGameId(id);
     setView("game");
   }
 
-  function abandonActive() {
-    persistActive(null);
+  function abandonActive(id) {
+    persistActiveGames(activeGames.filter((g) => g.id !== id));
+  }
+
+  function updateActiveGame(updatedGame) {
+    persistActiveGames(activeGames.map((g) => (g.id === updatedGame.id ? updatedGame : g)));
   }
 
   function requestFinish(finishedGame, winnerText, finalScores, winnerIds) {
@@ -220,7 +240,7 @@ export default function App() {
       finishedAt: new Date().toISOString(),
     };
     persistHistory([entry, ...history]);
-    persistActive(null);
+    persistActiveGames(activeGames.filter((g) => g.id !== finishedGame.id));
     const winners = finishedGame.players.filter((p) => winnerIds.includes(p.id));
     setCelebration({ winners, winnerText, finalScores, winnerIds });
   }
@@ -284,15 +304,25 @@ export default function App() {
         className="min-h-screen"
       >
         {view === "home" && (
-          <Home theme={theme} activeGame={activeGame} onPick={startSetup} onResume={resumeActive} onAbandon={abandonActive} onHistory={() => setView("history")} />
+          <Home
+            theme={theme}
+            activeGames={activeGames}
+            maxActiveGames={MAX_ACTIVE_GAMES}
+            onPick={startSetup}
+            onResume={resumeActive}
+            onAbandon={abandonActive}
+            onHistory={() => setView("history")}
+          />
         )}
         {view === "setup" && <Setup theme={theme} gameId={pendingGameId} onCancel={() => setView("home")} onStart={beginGame} />}
-        {view === "game" && activeGame && (
+        {view === "game" && activeGames.find((g) => g.id === openGameId) && (
           <GameScreen
             theme={theme}
-            game={activeGame}
-            onUpdate={persistActive}
-            onRequestFinish={(winnerText, finalScores, winnerIds) => requestFinish(activeGame, winnerText, finalScores, winnerIds)}
+            game={activeGames.find((g) => g.id === openGameId)}
+            onUpdate={updateActiveGame}
+            onRequestFinish={(winnerText, finalScores, winnerIds) =>
+              requestFinish(activeGames.find((g) => g.id === openGameId), winnerText, finalScores, winnerIds)
+            }
             onQuit={() => setView("home")}
           />
         )}
@@ -321,8 +351,9 @@ function ThemeToggle({ theme, onToggle }) {
 
 /* ---------- Écran d'accueil ---------- */
 
-function Home({ theme, activeGame, onPick, onResume, onAbandon, onHistory }) {
+function Home({ theme, activeGames, maxActiveGames, onPick, onResume, onAbandon, onHistory }) {
   const rotations = [-3, 2, -2, 3, -2, 2];
+  const atLimit = activeGames.length >= maxActiveGames;
   return (
     <div className="max-w-3xl mx-auto px-5 py-10">
       <div className="text-center mb-8 anim-in">
@@ -335,24 +366,34 @@ function Home({ theme, activeGame, onPick, onResume, onAbandon, onHistory }) {
         </p>
       </div>
 
-      {activeGame && (
-        <div className="anim-in mb-8 rounded-2xl p-5 flex items-center justify-between gap-4" style={{ background: "#FAF3E4", border: "3px dashed #96741F" }}>
-          <div>
-            <div className="font-display text-xl" style={{ color: "#22282A" }}>
-              Partie en cours : {activeGame.gameName}
+      {activeGames.length > 0 && (
+        <div className="flex flex-col gap-3 mb-8">
+          {activeGames.map((g) => (
+            <div key={g.id} className="anim-in rounded-2xl p-5 flex items-center justify-between gap-4" style={{ background: "#FAF3E4", border: "3px dashed #96741F" }}>
+              <div>
+                <div className="font-display text-xl" style={{ color: "#22282A" }}>
+                  {g.gameName}
+                </div>
+                <div className="text-sm" style={{ color: "#5a5348" }}>
+                  {g.players.map((p) => avatarFor(p).emoji).join(" ")} — {g.players.map((p) => p.name).join(", ")}
+                </div>
+              </div>
+              <div className="flex gap-2 shrink-0">
+                <button onClick={() => onResume(g.id)} className="px-4 py-2 rounded-xl font-bold text-white" style={{ background: "#2E9E7E" }}>
+                  Reprendre
+                </button>
+                <button onClick={() => onAbandon(g.id)} className="px-3 py-2 rounded-xl font-bold" style={{ background: "transparent", color: "#8C2F1F" }}>
+                  Abandonner
+                </button>
+              </div>
             </div>
-            <div className="text-sm" style={{ color: "#5a5348" }}>
-              {activeGame.players.map((p) => avatarFor(p).emoji).join(" ")} — {activeGame.players.map((p) => p.name).join(", ")}
-            </div>
-          </div>
-          <div className="flex gap-2 shrink-0">
-            <button onClick={onResume} className="px-4 py-2 rounded-xl font-bold text-white" style={{ background: "#2E9E7E" }}>
-              Reprendre
-            </button>
-            <button onClick={onAbandon} className="px-3 py-2 rounded-xl font-bold" style={{ background: "transparent", color: "#8C2F1F" }}>
-              Abandonner
-            </button>
-          </div>
+          ))}
+        </div>
+      )}
+
+      {atLimit && (
+        <div className="text-center text-sm mb-4 anim-in" style={{ color: theme.onBgFaint }}>
+          {maxActiveGames} parties en cours maximum — termine ou abandonne une partie ci-dessus pour en commencer une nouvelle.
         </div>
       )}
 
@@ -360,12 +401,15 @@ function Home({ theme, activeGame, onPick, onResume, onAbandon, onHistory }) {
         {GAMES.map((g, i) => (
           <button
             key={g.id}
-            onClick={() => onPick(g.id)}
+            onClick={() => !atLimit && onPick(g.id)}
+            disabled={atLimit}
             className="anim-in text-left rounded-2xl p-5 shadow-xl transition-transform hover:scale-105 hover:rotate-0"
             style={{
               background: `linear-gradient(160deg, ${g.accent}, ${g.accentDark})`,
               transform: `rotate(${rotations[i]}deg)`,
               animationDelay: `${i * 60}ms`,
+              opacity: atLimit ? 0.45 : 1,
+              cursor: atLimit ? "not-allowed" : "pointer",
             }}
           >
             <div className="text-4xl mb-3">{g.icon}</div>
