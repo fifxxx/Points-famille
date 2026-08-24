@@ -134,6 +134,68 @@ function pickWinnerIds(totals, compare) {
     .map(([id]) => id);
 }
 
+/* ---------- Son (synthétisé, aucun fichier audio nécessaire) et vibration ---------- */
+
+let soundEnabled = typeof window !== "undefined" ? localStorage.getItem("sound-pref") !== "off" : true;
+function setSoundEnabled(v) {
+  soundEnabled = v;
+  try {
+    localStorage.setItem("sound-pref", v ? "on" : "off");
+  } catch (e) {}
+}
+let audioCtx = null;
+function beep(freq, duration, type, gainVal, when = 0) {
+  if (!soundEnabled) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    gain.gain.value = gainVal;
+    osc.connect(gain).connect(audioCtx.destination);
+    const t0 = audioCtx.currentTime + when;
+    osc.start(t0);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
+    osc.stop(t0 + duration + 0.03);
+  } catch (e) {}
+}
+const playPop = () => beep(660, 0.08, "triangle", 0.06);
+const playRoll = () => [0, 0.07, 0.14].forEach((d, i) => beep(280 + i * 50, 0.06, "square", 0.05, d));
+const playFanfare = () => [523, 659, 784, 1046].forEach((f, i) => beep(f, 0.18, "triangle", 0.07, i * 0.12));
+const playTurn = () => beep(880, 0.1, "sine", 0.05);
+
+function vibrate(pattern = 12) {
+  try {
+    if (navigator.vibrate) navigator.vibrate(pattern);
+  } catch (e) {}
+}
+
+/* ---------- Chiffre animé (compte à rebours/en avant fluide) ---------- */
+
+function useCountUp(value, duration = 500) {
+  const [display, setDisplay] = useState(value);
+  const prevRef = useRef(value);
+  useEffect(() => {
+    const from = prevRef.current;
+    const to = value;
+    if (from === to) return;
+    const start = performance.now();
+    let raf;
+    function tick(now) {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setDisplay(Math.round(from + (to - from) * eased));
+      if (t < 1) raf = requestAnimationFrame(tick);
+      else prevRef.current = to;
+    }
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value, duration]);
+  return display;
+}
+
 /* ---------- Synchronisation Firebase (temps réel, partagée avec toute la famille) ---------- */
 
 const sharedDocRef = doc(db, ...SHARED_DOC_PATH);
@@ -154,6 +216,7 @@ export default function App() {
   const [history, setHistory] = useState([]);
   const [theme, setTheme] = useState(() => THEMES[localStorage.getItem("theme-pref") || "night"]);
   const [celebration, setCelebration] = useState(null);
+  const [confirmDialog, setConfirmDialog] = useState(null);
 
   const MAX_ACTIVE_GAMES = 3;
 
@@ -199,6 +262,7 @@ export default function App() {
     const next = theme.key === "night" ? THEMES.day : THEMES.night;
     setTheme(next);
     localStorage.setItem("theme-pref", next.key);
+    vibrate(8);
   }
 
   function startSetup(gameId) {
@@ -209,7 +273,7 @@ export default function App() {
 
   function beginGame(players) {
     const gameDef = GAMES.find((g) => g.id === pendingGameId);
-    const data = pendingGameId === "yams" ? { scores: {} } : { rounds: [] };
+    const data = pendingGameId === "yams" ? { scores: {}, currentTurn: 0 } : { rounds: [] };
     const game = {
       id: uid(),
       gameId: pendingGameId,
@@ -230,6 +294,16 @@ export default function App() {
 
   function abandonActive(id) {
     persistActiveGames(activeGames.filter((g) => g.id !== id));
+  }
+
+  function requestAbandon(g) {
+    setConfirmDialog({
+      title: "Abandonner cette partie ?",
+      message: `${g.gameName} — ${g.players.map((p) => p.name).join(", ")}. Cette partie sera définitivement perdue.`,
+      confirmLabel: "Abandonner",
+      danger: true,
+      onConfirm: () => abandonActive(g.id),
+    });
   }
 
   function updateActiveGame(updatedGame) {
@@ -262,6 +336,16 @@ export default function App() {
     persistHistory(history.filter((h) => h.id !== id));
   }
 
+  function requestDeleteHistory(h) {
+    setConfirmDialog({
+      title: "Supprimer cette partie de l'historique ?",
+      message: `${h.gameName} du ${todayLabel(h.finishedAt)}.`,
+      confirmLabel: "Supprimer",
+      danger: true,
+      onConfirm: () => deleteHistoryEntry(h.id),
+    });
+  }
+
   const fontImport = (
     <style>{`
       @import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700;800&family=Nunito:wght@400;600;700;800&display=swap');
@@ -270,6 +354,20 @@ export default function App() {
       body { margin: 0; }
       @keyframes floatIn { from { opacity:0; transform: translateY(10px);} to {opacity:1; transform: translateY(0);} }
       .anim-in { animation: floatIn .35s ease-out both; }
+      .press { transition: transform .12s ease; }
+      .press:active { transform: scale(0.94); }
+      @keyframes floatSlow { 0%,100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-16px) rotate(6deg); } }
+      .float-bg { animation: floatSlow 7s ease-in-out infinite; }
+      @keyframes popIn { from { opacity:0; transform: scale(.85); } to { opacity:1; transform: scale(1); } }
+      .pop-in { animation: popIn .3s cubic-bezier(.34,1.56,.64,1) both; }
+      @keyframes pulseWarn { 0%,100% { opacity:1; } 50% { opacity:.55; } }
+      .pulse-warn { animation: pulseWarn 1.1s ease-in-out infinite; }
+      @keyframes glowRing { 0%,100% { box-shadow: 0 0 0 0 rgba(212,165,55,0.55); } 50% { box-shadow: 0 0 0 8px rgba(212,165,55,0); } }
+      .glow-ring { animation: glowRing 1.8s ease-in-out infinite; }
+      input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+      input[type=number] { -moz-appearance: textfield; }
+      @keyframes diceShake { 0%,100% { transform: rotate(0deg) scale(1); } 25% { transform: rotate(-8deg) scale(1.05); } 75% { transform: rotate(8deg) scale(1.05); } }
+      .dice-rolling { animation: diceShake .26s ease-in-out; }
     `}</style>
   );
 
@@ -304,6 +402,7 @@ export default function App() {
   return (
     <div style={{ background: theme.bgMain, transition: "background .3s ease" }} className="min-h-screen font-body relative">
       {fontImport}
+      <SoundToggle />
       <ThemeToggle theme={theme} onToggle={toggleTheme} />
       <div
         style={{
@@ -311,33 +410,84 @@ export default function App() {
         }}
         className="min-h-screen"
       >
-        {view === "home" && (
-          <Home
-            theme={theme}
-            activeGames={activeGames}
-            maxActiveGames={MAX_ACTIVE_GAMES}
-            onPick={startSetup}
-            onResume={resumeActive}
-            onAbandon={abandonActive}
-            onHistory={() => setView("history")}
-          />
-        )}
-        {view === "setup" && <Setup theme={theme} gameId={pendingGameId} onCancel={() => setView("home")} onStart={beginGame} />}
-        {view === "game" && activeGames.find((g) => g.id === openGameId) && (
-          <GameScreen
-            theme={theme}
-            game={activeGames.find((g) => g.id === openGameId)}
-            onUpdate={updateActiveGame}
-            onRequestFinish={(winnerText, finalScores, winnerIds) =>
-              requestFinish(activeGames.find((g) => g.id === openGameId), winnerText, finalScores, winnerIds)
-            }
-            onQuit={() => setView("home")}
-          />
-        )}
-        {view === "history" && <History theme={theme} history={history} onBack={() => setView("home")} onDelete={deleteHistoryEntry} />}
+        <div key={view} className="anim-in">
+          {view === "home" && (
+            <Home
+              theme={theme}
+              activeGames={activeGames}
+              maxActiveGames={MAX_ACTIVE_GAMES}
+              onPick={startSetup}
+              onResume={resumeActive}
+              onAbandon={requestAbandon}
+              onHistory={() => setView("history")}
+            />
+          )}
+          {view === "setup" && <Setup theme={theme} gameId={pendingGameId} onCancel={() => setView("home")} onStart={beginGame} />}
+          {view === "game" && activeGames.find((g) => g.id === openGameId) && (
+            <GameScreen
+              theme={theme}
+              game={activeGames.find((g) => g.id === openGameId)}
+              onUpdate={updateActiveGame}
+              onRequestFinish={(winnerText, finalScores, winnerIds) =>
+                requestFinish(activeGames.find((g) => g.id === openGameId), winnerText, finalScores, winnerIds)
+              }
+              onQuit={() => setView("home")}
+            />
+          )}
+          {view === "history" && <History theme={theme} history={history} onBack={() => setView("home")} onDelete={requestDeleteHistory} />}
+        </div>
       </div>
 
       {celebration && <WinCelebration celebration={celebration} onClose={closeCelebration} />}
+      {confirmDialog && (
+        <ConfirmDialog
+          title={confirmDialog.title}
+          message={confirmDialog.message}
+          confirmLabel={confirmDialog.confirmLabel}
+          danger={confirmDialog.danger}
+          onCancel={() => setConfirmDialog(null)}
+          onConfirm={() => {
+            confirmDialog.onConfirm();
+            setConfirmDialog(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ---------- Boîte de confirmation (actions irréversibles) ---------- */
+
+function ConfirmDialog({ title, message, confirmLabel = "Confirmer", danger, onConfirm, onCancel }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: "rgba(8,12,10,0.6)" }} onClick={onCancel}>
+      <div
+        className="pop-in rounded-3xl px-6 py-6 text-center shadow-2xl w-full"
+        style={{ background: "#FAF3E4", maxWidth: 360 }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="text-4xl mb-2">{danger ? "⚠️" : "🤔"}</div>
+        <div className="font-display text-xl mb-2" style={{ color: "#22282A" }}>
+          {title}
+        </div>
+        {message && (
+          <p className="text-sm mb-5" style={{ color: "#5a5348" }}>
+            {message}
+          </p>
+        )}
+        <div className="flex gap-3">
+          <button onClick={onCancel} className="press flex-1 py-3 rounded-2xl font-bold" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+            Annuler
+          </button>
+          <button
+            onClick={onConfirm}
+            className="press flex-1 py-3 rounded-2xl font-display text-white"
+            style={{ background: danger ? "#C4432D" : "#2E9E7E" }}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -348,11 +498,32 @@ function ThemeToggle({ theme, onToggle }) {
   return (
     <button
       onClick={onToggle}
-      className="fixed top-4 right-4 z-30 w-12 h-12 rounded-full flex items-center justify-center text-2xl shadow-xl transition-transform hover:scale-110"
+      className="press fixed top-4 right-4 z-30 w-12 h-12 rounded-full flex items-center justify-center text-2xl shadow-xl"
       style={{ background: theme.toggleBg, border: `2px solid ${theme.onBgFaint}` }}
       title={theme.key === "night" ? "Passer en mode jour" : "Passer en mode nuit"}
     >
       {theme.icon}
+    </button>
+  );
+}
+
+function SoundToggle() {
+  const [on, setOn] = useState(soundEnabled);
+  function toggle() {
+    const next = !on;
+    setOn(next);
+    setSoundEnabled(next);
+    if (next) playPop();
+    vibrate(8);
+  }
+  return (
+    <button
+      onClick={toggle}
+      className="press fixed top-4 z-30 w-12 h-12 rounded-full flex items-center justify-center text-xl shadow-xl"
+      style={{ right: 68, background: "rgba(255,255,255,0.9)", border: "2px solid rgba(0,0,0,0.08)" }}
+      title={on ? "Couper le son" : "Activer le son"}
+    >
+      {on ? "🔊" : "🔇"}
     </button>
   );
 }
@@ -363,8 +534,18 @@ function Home({ theme, activeGames, maxActiveGames, onPick, onResume, onAbandon,
   const rotations = [-3, 2, -2, 3];
   const atLimit = activeGames.length >= maxActiveGames;
   return (
-    <div className="max-w-3xl mx-auto px-5 py-10">
-      <div className="text-center mb-8 anim-in">
+    <div className="max-w-3xl mx-auto px-5 py-10 relative overflow-hidden">
+      <div className="absolute text-6xl opacity-10 float-bg pointer-events-none select-none" style={{ top: 10, left: -10 }}>
+        🎲
+      </div>
+      <div className="absolute text-6xl opacity-10 float-bg pointer-events-none select-none" style={{ top: 60, right: -14, animationDelay: "1.4s" }}>
+        🃏
+      </div>
+      <div className="absolute text-5xl opacity-10 float-bg pointer-events-none select-none" style={{ bottom: 40, left: 4, animationDelay: "2.8s" }}>
+        🏁
+      </div>
+
+      <div className="text-center mb-8 anim-in relative">
         <div className="text-5xl mb-2">🏆</div>
         <h1 className="font-display text-4xl" style={{ letterSpacing: "0.5px", color: theme.onBg }}>
           Marque-points de la famille
@@ -375,7 +556,7 @@ function Home({ theme, activeGames, maxActiveGames, onPick, onResume, onAbandon,
       </div>
 
       {activeGames.length > 0 && (
-        <div className="flex flex-col gap-3 mb-8">
+        <div className="flex flex-col gap-3 mb-8 relative">
           {activeGames.map((g) => (
             <div key={g.id} className="anim-in rounded-2xl p-5 flex items-center justify-between gap-4" style={{ background: "#FAF3E4", border: "3px dashed #96741F" }}>
               <div>
@@ -387,10 +568,10 @@ function Home({ theme, activeGames, maxActiveGames, onPick, onResume, onAbandon,
                 </div>
               </div>
               <div className="flex gap-2 shrink-0">
-                <button onClick={() => onResume(g.id)} className="px-4 py-2 rounded-xl font-bold text-white" style={{ background: "#2E9E7E" }}>
+                <button onClick={() => onResume(g.id)} className="press px-4 py-2 rounded-xl font-bold text-white" style={{ background: "#2E9E7E" }}>
                   Reprendre
                 </button>
-                <button onClick={() => onAbandon(g.id)} className="px-3 py-2 rounded-xl font-bold" style={{ background: "transparent", color: "#8C2F1F" }}>
+                <button onClick={() => onAbandon(g)} className="press px-3 py-2 rounded-xl font-bold" style={{ background: "transparent", color: "#8C2F1F" }}>
                   Abandonner
                 </button>
               </div>
@@ -400,18 +581,18 @@ function Home({ theme, activeGames, maxActiveGames, onPick, onResume, onAbandon,
       )}
 
       {atLimit && (
-        <div className="text-center text-sm mb-4 anim-in" style={{ color: theme.onBgFaint }}>
+        <div className="text-center text-sm mb-4 anim-in relative" style={{ color: theme.onBgFaint }}>
           {maxActiveGames} parties en cours maximum — termine ou abandonne une partie ci-dessus pour en commencer une nouvelle.
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-5">
+      <div className="grid grid-cols-2 gap-5 relative">
         {GAMES.map((g, i) => (
           <button
             key={g.id}
             onClick={() => !atLimit && onPick(g.id)}
             disabled={atLimit}
-            className="anim-in text-left rounded-2xl p-5 shadow-xl transition-transform hover:scale-105 hover:rotate-0"
+            className="press anim-in text-left rounded-2xl p-5 shadow-xl transition-transform hover:scale-105 hover:rotate-0"
             style={{
               background: `linear-gradient(160deg, ${g.accent}, ${g.accentDark})`,
               transform: `rotate(${rotations[i % rotations.length]}deg)`,
@@ -427,8 +608,8 @@ function Home({ theme, activeGames, maxActiveGames, onPick, onResume, onAbandon,
         ))}
       </div>
 
-      <div className="text-center mt-10">
-        <button onClick={onHistory} className="underline font-bold" style={{ color: theme.onBgSoft }}>
+      <div className="text-center mt-10 relative">
+        <button onClick={onHistory} className="press underline font-bold" style={{ color: theme.onBgSoft }}>
           📜 Voir l'historique des parties
         </button>
       </div>
@@ -450,6 +631,7 @@ function Setup({ theme, gameId, onCancel, onStart }) {
     } else {
       if (selected.length >= 5) return;
       setSelected([...selected, { id: uid(), name: member.name, familyKey: member.key }]);
+      vibrate(8);
     }
   }
 
@@ -458,6 +640,7 @@ function Setup({ theme, gameId, onCancel, onStart }) {
     if (!name || selected.length >= 5) return;
     setSelected([...selected, { id: uid(), name }]);
     setCustomName("");
+    vibrate(8);
   }
 
   function removeCustom(id) {
@@ -468,10 +651,8 @@ function Setup({ theme, gameId, onCancel, onStart }) {
 
   return (
     <div className="max-w-2xl mx-auto px-5 py-10">
-      <button onClick={onCancel} className="mb-4 font-bold" style={{ color: theme.onBgSoft }}>
-        ← Retour
-      </button>
-      <div className="text-center mb-6 anim-in">
+      <TopBar theme={theme} onBack={onCancel} backLabel="Retour" />
+      <div className="text-center mb-6 anim-in mt-2">
         <div className="text-4xl mb-1">{gameDef.icon}</div>
         <h2 className="font-display text-3xl" style={{ color: theme.onBg }}>
           {gameDef.name}
@@ -492,7 +673,7 @@ function Setup({ theme, gameId, onCancel, onStart }) {
               <button
                 key={m.key}
                 onClick={() => toggleFamily(m)}
-                className="flex flex-col items-center gap-1 px-3 py-2 rounded-2xl transition-transform"
+                className={`press flex flex-col items-center gap-1 px-3 py-2 rounded-2xl transition-transform ${active ? "glow-ring" : ""}`}
                 style={{
                   background: active ? m.color : "#EFE7D4",
                   transform: active ? "scale(1.08)" : "scale(1)",
@@ -520,7 +701,7 @@ function Setup({ theme, gameId, onCancel, onStart }) {
             className="flex-1 px-3 py-2 rounded-xl outline-none"
             style={{ border: "2px solid #D8CDB2", background: "white" }}
           />
-          <button onClick={addCustom} className="px-4 py-2 rounded-xl font-bold text-white" style={{ background: "#96741F" }}>
+          <button onClick={addCustom} className="press px-4 py-2 rounded-xl font-bold text-white" style={{ background: "#96741F" }}>
             Ajouter
           </button>
         </div>
@@ -530,9 +711,9 @@ function Setup({ theme, gameId, onCancel, onStart }) {
             {selected
               .filter((p) => !p.familyKey)
               .map((p) => (
-                <span key={p.id} className="px-3 py-1 rounded-full text-sm font-bold flex items-center gap-2" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+                <span key={p.id} className="pop-in px-3 py-1 rounded-full text-sm font-bold flex items-center gap-2" style={{ background: "#EFE7D4", color: "#5a5348" }}>
                   🎉 {p.name}
-                  <button onClick={() => removeCustom(p.id)} className="text-red-700">
+                  <button onClick={() => removeCustom(p.id)} className="press text-red-700">
                     ✕
                   </button>
                 </span>
@@ -544,7 +725,7 @@ function Setup({ theme, gameId, onCancel, onStart }) {
       <button
         disabled={!canStart}
         onClick={() => onStart(selected)}
-        className="w-full mt-6 py-4 rounded-2xl font-display text-xl text-white transition-opacity"
+        className="press w-full mt-6 py-4 rounded-2xl font-display text-xl text-white transition-opacity"
         style={{ background: canStart ? gameDef.accent : "#5a5348", opacity: canStart ? 1 : 0.5 }}
       >
         {canStart ? `C'est parti ! (${selected.length} joueurs)` : "Choisissez 2 à 5 joueurs"}
@@ -564,15 +745,37 @@ function GameScreen({ theme, game, onUpdate, onRequestFinish, onQuit }) {
 
 function Header({ theme, game, onQuit }) {
   const gameDef = GAMES.find((g) => g.id === game.gameId);
+  return <TopBar theme={theme} onBack={onQuit} backLabel="Accueil" title={game.gameName} icon={gameDef.icon} sticky />;
+}
+
+/* ---------- Barre supérieure réutilisable (bouton retour, toujours accessible) ---------- */
+
+function TopBar({ theme, onBack, backLabel = "Retour", title, icon, sticky }) {
   return (
-    <div className="max-w-4xl mx-auto px-4 pt-6 flex items-center justify-between">
-      <button onClick={onQuit} className="font-bold" style={{ color: theme.onBgSoft }}>
-        ← Accueil
-      </button>
-      <div className="font-display text-2xl flex items-center gap-2" style={{ color: theme.onBg }}>
-        <span>{gameDef.icon}</span> {game.gameName}
+    <div
+      className={sticky ? "sticky top-0 z-20" : ""}
+      style={
+        sticky
+          ? {
+              background: theme.key === "night" ? "rgba(18,51,40,0.78)" : "rgba(234,242,236,0.85)",
+              backdropFilter: "blur(8px)",
+              WebkitBackdropFilter: "blur(8px)",
+              borderBottom: `1px solid ${theme.onBgFaint}22`,
+            }
+          : undefined
+      }
+    >
+      <div className={`max-w-4xl mx-auto px-4 flex items-center justify-between ${sticky ? "py-3" : "pt-6 pb-2"}`}>
+        <button onClick={onBack} className="press font-bold" style={{ color: theme.onBgSoft }}>
+          ← {backLabel}
+        </button>
+        {title && (
+          <div className="font-display text-xl flex items-center gap-2" style={{ color: theme.onBg }}>
+            {icon && <span>{icon}</span>} {title}
+          </div>
+        )}
+        <div style={{ width: 70 }} />
       </div>
-      <div style={{ width: 70 }} />
     </div>
   );
 }
@@ -597,11 +800,14 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
   const { players } = game;
   const scores = game.data.scores;
   const [showDice, setShowDice] = useState(false);
+  const currentTurn = game.data.currentTurn ?? 0;
+  const currentPlayer = players[currentTurn] || players[0];
 
   function setScore(playerId, catKey, value) {
     const next = {
       ...game,
       data: {
+        ...game.data,
         scores: {
           ...scores,
           [playerId]: { ...(scores[playerId] || {}), [catKey]: value === "" ? undefined : Number(value) },
@@ -609,6 +815,15 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
       },
     };
     onUpdate(next);
+  }
+
+  function setTurn(idx) {
+    onUpdate({ ...game, data: { ...game.data, currentTurn: idx } });
+    vibrate(10);
+    playTurn();
+  }
+  function nextTurn() {
+    setTurn((currentTurn + 1) % players.length);
   }
 
   function upperSum(pid) {
@@ -624,6 +839,11 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
     return upperSum(pid) + bonus(pid) + lowerSum(pid);
   }
 
+  function colBg(p, idx) {
+    if (p.id === currentPlayer.id) return "rgba(212,165,55,0.24)";
+    return idx % 2 ? "#F3ECDA" : "transparent";
+  }
+
   function handleFinish() {
     const totals = Object.fromEntries(players.map((p) => [p.id, total(p.id)]));
     const finalScores = players.map((p) => ({ playerId: p.id, name: p.name, score: totals[p.id] }));
@@ -633,25 +853,33 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
   }
 
   return (
-    <div className="pb-14">
+    <div className="pb-32">
       <Header theme={theme} game={game} onQuit={onQuit} />
-      <div className="max-w-4xl mx-auto px-4 mt-5">
-        <div className="flex justify-center mb-4 anim-in">
-          <button
-            onClick={() => setShowDice(true)}
-            className="px-5 py-2 rounded-2xl font-display text-lg text-white shadow-lg"
-            style={{ background: "#96741F" }}
-          >
-            🎲 Lancer les dés
-          </button>
-        </div>
+      <div className="max-w-4xl mx-auto px-4 mt-4">
+        {players.length > 1 && (
+          <div className="flex items-center justify-center gap-3 mb-4">
+            <div key={currentPlayer.id} className="pop-in flex items-center gap-2 px-4 py-2 rounded-2xl shadow-lg" style={{ background: avatarFor(currentPlayer).color }}>
+              <span className="text-2xl">{avatarFor(currentPlayer).emoji}</span>
+              <span className="font-display text-white text-base">Au tour de {currentPlayer.name}</span>
+            </div>
+            <button onClick={nextTurn} className="press px-3 py-2 rounded-xl font-bold text-sm" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+              Suivant →
+            </button>
+          </div>
+        )}
+
         <div className="rounded-2xl overflow-hidden anim-in" style={{ background: "#FAF3E4", border: "3px solid #D4A537" }}>
           <div className="grid" style={{ gridTemplateColumns: `1fr repeat(${players.length}, minmax(64px,1fr))` }}>
             <div className="p-2" />
-            {players.map((p) => (
-              <div key={p.id} className="p-2 flex justify-center border-b" style={{ borderColor: "#E6D9B8" }}>
+            {players.map((p, i) => (
+              <button
+                key={p.id}
+                onClick={() => setTurn(i)}
+                className="press p-2 flex justify-center border-b"
+                style={{ borderColor: "#E6D9B8", background: p.id === currentPlayer.id ? "rgba(212,165,55,0.24)" : "transparent" }}
+              >
                 <PlayerChip theme={{ onBgSoft: "#5a5348" }} player={p} />
-              </div>
+              </button>
             ))}
 
             {YAMS_CATEGORIES.map((cat, idx) => (
@@ -665,12 +893,12 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
                   )}
                 </div>
                 {players.map((p) => (
-                  <div key={p.id} className="flex items-center justify-center border-l" style={{ background: idx % 2 ? "#F3ECDA" : "transparent", borderColor: "#E6D9B8" }}>
+                  <div key={p.id} className="flex items-center justify-center border-l" style={{ background: colBg(p, idx), borderColor: "#E6D9B8" }}>
                     <input
                       type="number"
                       value={(scores[p.id] || {})[cat.key] ?? ""}
                       onChange={(e) => setScore(p.id, cat.key, e.target.value)}
-                      className="w-14 text-center py-2 outline-none bg-transparent font-bold"
+                      className="w-14 text-center py-2.5 outline-none bg-transparent font-bold text-base"
                       style={{ color: "#22282A" }}
                       placeholder={cat.fixed ? String(cat.fixed) : "–"}
                     />
@@ -704,19 +932,41 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
             </div>
             {players.map((p) => (
               <div key={p.id} className="flex items-center justify-center font-display text-lg" style={{ color: "#22282A", background: "#EADFC0" }}>
-                {total(p.id)}
+                <AnimatedNumber value={total(p.id)} />
               </div>
             ))}
           </div>
         </div>
-
-        <button onClick={handleFinish} className="w-full mt-6 py-4 rounded-2xl font-display text-xl text-white" style={{ background: "#D4A537" }}>
-          Terminer la partie 🏆
-        </button>
       </div>
+
+      <div
+        className="fixed bottom-0 left-0 right-0 z-20 px-4 pt-3"
+        style={{
+          paddingBottom: "max(0.9rem, env(safe-area-inset-bottom))",
+          background: theme.key === "night" ? "rgba(11,35,26,0.92)" : "rgba(234,242,236,0.94)",
+          backdropFilter: "blur(8px)",
+          WebkitBackdropFilter: "blur(8px)",
+          borderTop: `1px solid ${theme.onBgFaint}22`,
+        }}
+      >
+        <div className="max-w-4xl mx-auto flex gap-2">
+          <button onClick={() => setShowDice(true)} className="press flex-1 py-3 rounded-2xl font-display text-lg text-white shadow-lg" style={{ background: "#96741F" }}>
+            🎲 Dés
+          </button>
+          <button onClick={handleFinish} className="press flex-1 py-3 rounded-2xl font-display text-lg text-white shadow-lg" style={{ background: "#D4A537" }}>
+            Terminer 🏆
+          </button>
+        </div>
+      </div>
+
       {showDice && <DiceRoller onClose={() => setShowDice(false)} />}
     </div>
   );
+}
+
+function AnimatedNumber({ value }) {
+  const display = useCountUp(value);
+  return <>{display}</>;
 }
 
 /* ---------- Jauges animées Skyjo (avatars qui s'approchent de 100) ---------- */
@@ -737,7 +987,7 @@ function SkyjoGauges({ players, totals, theme, target }) {
                 {a.emoji} {p.name}
               </span>
               <span>
-                {raw} / {target}
+                <AnimatedNumber value={raw} /> / {target}
               </span>
             </div>
             <div className="relative h-7 rounded-full" style={{ background: "rgba(255,255,255,0.15)" }}>
@@ -746,12 +996,12 @@ function SkyjoGauges({ players, totals, theme, target }) {
                 style={{
                   width: `${pct}%`,
                   background: danger ? "linear-gradient(90deg,#E0752E,#C4432D)" : a.color,
-                  transition: "width .6s ease-out, background .4s ease",
+                  transition: "width .6s cubic-bezier(.34,1.1,.64,1), background .4s ease",
                 }}
               />
               <div
-                className="absolute top-1/2 text-2xl"
-                style={{ left: `${avatarPct}%`, transform: "translate(-50%, -50%)", transition: "left .6s ease-out" }}
+                className={`absolute top-1/2 text-2xl ${danger ? "pulse-warn" : ""}`}
+                style={{ left: `${avatarPct}%`, transform: "translate(-50%, -50%)", transition: "left .6s cubic-bezier(.34,1.1,.64,1)" }}
               >
                 {a.emoji}
               </div>
@@ -766,6 +1016,7 @@ function SkyjoGauges({ players, totals, theme, target }) {
 /* ---------- Mini plateau Mille Bornes (avatars qui avancent vers 1000) ---------- */
 
 function MilleBornesTrack({ players, totals, theme, target }) {
+  const maxRaw = Math.max(0, ...players.map((p) => totals[p.id] || 0));
   return (
     <div className="mb-6 anim-in rounded-2xl p-4" style={{ background: "rgba(255,255,255,0.08)" }}>
       <div className="flex flex-col gap-4">
@@ -773,6 +1024,7 @@ function MilleBornesTrack({ players, totals, theme, target }) {
           const a = avatarFor(p);
           const raw = Math.max(0, totals[p.id] || 0);
           const pct = Math.max(3, Math.min(97, (raw / target) * 100));
+          const leading = raw > 0 && raw === maxRaw;
           return (
             <div key={p.id} className="flex items-center gap-2">
               <span className="text-[11px] font-bold w-16 truncate" style={{ color: theme.onBgSoft }}>
@@ -784,14 +1036,14 @@ function MilleBornesTrack({ players, totals, theme, target }) {
                   style={{ top: "50%", height: 3, transform: "translateY(-50%)", background: "repeating-linear-gradient(90deg, rgba(255,255,255,0.4) 0 12px, transparent 12px 24px)" }}
                 />
                 <div
-                  className="absolute top-1/2 text-2xl"
-                  style={{ left: `${pct}%`, transform: "translate(-50%, -50%)", transition: "left .6s ease-out" }}
+                  className={`absolute top-1/2 text-2xl ${leading ? "glow-ring rounded-full" : ""}`}
+                  style={{ left: `${pct}%`, transform: "translate(-50%, -50%)", transition: "left .6s cubic-bezier(.34,1.1,.64,1)" }}
                 >
                   {a.emoji}
                 </div>
               </div>
-              <span className="text-[11px] font-bold" style={{ color: theme.onBgFaint }}>
-                {raw}
+              <span className="text-[11px] font-bold w-8 text-right" style={{ color: theme.onBgFaint }}>
+                <AnimatedNumber value={raw} />
               </span>
             </div>
           );
@@ -837,6 +1089,8 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
     const next = { ...game, data: { rounds: newRounds } };
     onUpdate(next);
     setDraft(Object.fromEntries(players.map((p) => [p.id, ""])));
+    playPop();
+    vibrate(12);
 
     if (cfg.endWhen) {
       const totals = computeTotals(newRounds);
@@ -855,22 +1109,26 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
     finishWithTotals(computeTotals(rounds));
   }
 
+  function stepDraft(playerId, delta) {
+    setDraft((d) => ({ ...d, [playerId]: String((Number(d[playerId]) || 0) + delta) }));
+  }
+
   const t = computeTotals(rounds);
   const bestVal = players.length ? (cfg.compare === "higher" ? Math.max(...players.map((p) => t[p.id])) : Math.min(...players.map((p) => t[p.id]))) : 0;
 
   return (
-    <div className="pb-14">
+    <div className="pb-32">
       <Header theme={theme} game={game} onQuit={onQuit} />
-      <div className="max-w-3xl mx-auto px-4 mt-5">
+      <div className="max-w-3xl mx-auto px-4 mt-4">
         <div className="flex justify-center gap-4 mb-5 flex-wrap anim-in">
           {players.map((p) => (
             <div key={p.id} className="flex flex-col items-center gap-1">
               <PlayerChip theme={theme} player={p} />
               <div
-                className="font-display text-xl px-3 py-1 rounded-xl mt-1"
+                className="font-display text-xl px-3 py-1 rounded-xl mt-1 transition-colors"
                 style={{ background: t[p.id] === bestVal ? gameDef.accent : "#FAF3E4", color: t[p.id] === bestVal ? "white" : "#22282A" }}
               >
-                {t[p.id]}
+                <AnimatedNumber value={t[p.id]} />
               </div>
             </div>
           ))}
@@ -886,7 +1144,7 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
         )}
 
         <div className="rounded-2xl overflow-hidden anim-in" style={{ background: "#FAF3E4" }}>
-          <div className="grid" style={{ gridTemplateColumns: `50px repeat(${players.length}, 1fr)` }}>
+          <div className="grid" style={{ gridTemplateColumns: `40px repeat(${players.length}, 1fr)` }}>
             <div className="p-2 text-xs font-bold" style={{ color: "#96741F" }} />
             {players.map((p) => (
               <div key={p.id} className="p-2 text-center text-xs font-bold truncate" style={{ color: "#5a5348" }}>
@@ -898,12 +1156,16 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
               <React.Fragment key={idx}>
                 <div className="flex items-center justify-center text-xs font-bold gap-1" style={{ background: idx % 2 ? "#F3ECDA" : "transparent", color: "#96741F" }}>
                   {idx + 1}
-                  <button onClick={() => removeRound(idx)} className="text-red-700 opacity-60">
+                  <button onClick={() => removeRound(idx)} className="press text-red-700 opacity-60">
                     ✕
                   </button>
                 </div>
                 {players.map((p) => (
-                  <div key={p.id} className="flex items-center justify-center py-2 font-bold border-l" style={{ background: idx % 2 ? "#F3ECDA" : "transparent", borderColor: "#E6D9B8", color: "#22282A" }}>
+                  <div
+                    key={p.id}
+                    className="pop-in flex items-center justify-center py-2 font-bold border-l"
+                    style={{ background: idx % 2 ? "#F3ECDA" : "transparent", borderColor: "#E6D9B8", color: "#22282A" }}
+                  >
                     {r[p.id]}
                   </div>
                 ))}
@@ -914,28 +1176,46 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
               +
             </div>
             {players.map((p) => (
-              <div key={p.id} className="flex items-center justify-center border-l" style={{ borderColor: "#E6D9B8" }}>
+              <div key={p.id} className="flex items-center justify-center gap-0.5 border-l py-1.5" style={{ borderColor: "#E6D9B8" }}>
+                <button onClick={() => stepDraft(p.id, -1)} className="press w-5 h-5 rounded-full font-bold text-xs shrink-0" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+                  −
+                </button>
                 <input
                   type="number"
                   value={draft[p.id]}
                   onChange={(e) => setDraft({ ...draft, [p.id]: e.target.value })}
                   onKeyDown={(e) => e.key === "Enter" && addRound()}
-                  className="w-14 text-center py-2 outline-none bg-transparent font-bold"
+                  className="w-9 text-center py-1 outline-none bg-transparent font-bold text-sm"
                   style={{ color: "#22282A" }}
                   placeholder="0"
                 />
+                <button onClick={() => stepDraft(p.id, 1)} className="press w-5 h-5 rounded-full font-bold text-xs shrink-0" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+                  +
+                </button>
               </div>
             ))}
           </div>
         </div>
+      </div>
 
-        <button onClick={addRound} className="w-full mt-4 py-3 rounded-2xl font-display text-lg text-white" style={{ background: gameDef.accent }}>
-          Ajouter la manche {rounds.length + 1}
-        </button>
-
-        <button onClick={handleManualFinish} className="w-full mt-3 py-4 rounded-2xl font-display text-xl" style={{ background: "#FAF3E4", color: "#22282A" }}>
-          Terminer la partie 🏆
-        </button>
+      <div
+        className="fixed bottom-0 left-0 right-0 z-20 px-4 pt-3"
+        style={{
+          paddingBottom: "max(0.9rem, env(safe-area-inset-bottom))",
+          background: theme.key === "night" ? "rgba(11,35,26,0.92)" : "rgba(234,242,236,0.94)",
+          backdropFilter: "blur(8px)",
+          WebkitBackdropFilter: "blur(8px)",
+          borderTop: `1px solid ${theme.onBgFaint}22`,
+        }}
+      >
+        <div className="max-w-3xl mx-auto flex gap-2">
+          <button onClick={addRound} className="press flex-1 py-3 rounded-2xl font-display text-lg text-white shadow-lg" style={{ background: gameDef.accent }}>
+            + Manche {rounds.length + 1}
+          </button>
+          <button onClick={handleManualFinish} className="press px-5 py-3 rounded-2xl font-display text-lg shadow-lg" style={{ background: "#FAF3E4", color: "#22282A" }}>
+            🏆
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -946,10 +1226,8 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
 function History({ theme, history, onBack, onDelete }) {
   return (
     <div className="max-w-2xl mx-auto px-5 py-10 pb-14">
-      <button onClick={onBack} className="mb-4 font-bold" style={{ color: theme.onBgSoft }}>
-        ← Retour
-      </button>
-      <h2 className="font-display text-3xl mb-6 text-center" style={{ color: theme.onBg }}>
+      <TopBar theme={theme} onBack={onBack} backLabel="Retour" />
+      <h2 className="font-display text-3xl mb-6 mt-4 text-center anim-in" style={{ color: theme.onBg }}>
         Historique des parties
       </h2>
 
@@ -964,7 +1242,7 @@ function History({ theme, history, onBack, onDelete }) {
                 <div className="font-display text-lg" style={{ color: "#22282A" }}>
                   {gameDef?.icon} {h.gameName}
                 </div>
-                <button onClick={() => onDelete(h.id)} className="text-red-700 text-sm font-bold">
+                <button onClick={() => onDelete(h)} className="press text-red-700 text-sm font-bold">
                   Supprimer
                 </button>
               </div>
@@ -1000,16 +1278,24 @@ function DiceRoller({ onClose }) {
   const [dice, setDice] = useState([null, null, null, null, null]);
   const [kept, setKept] = useState([false, false, false, false, false]);
   const [rollsLeft, setRollsLeft] = useState(3);
+  const [rolling, setRolling] = useState(false);
 
   function rollDice() {
-    if (rollsLeft <= 0) return;
-    setDice((prev) => prev.map((v, i) => (kept[i] ? v : Math.floor(Math.random() * 6) + 1)));
-    setRollsLeft((r) => r - 1);
+    if (rollsLeft <= 0 || rolling) return;
+    playRoll();
+    vibrate([10, 40, 10]);
+    setRolling(true);
+    setTimeout(() => {
+      setDice((prev) => prev.map((v, i) => (kept[i] ? v : Math.floor(Math.random() * 6) + 1)));
+      setRollsLeft((r) => r - 1);
+      setRolling(false);
+    }, 260);
   }
 
   function toggleKeep(i) {
     if (dice[i] == null || rollsLeft === 0) return;
     setKept((prev) => prev.map((k, idx) => (idx === i ? !k : k)));
+    vibrate(8);
   }
 
   function newTurn() {
@@ -1022,7 +1308,7 @@ function DiceRoller({ onClose }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: "rgba(8,12,10,0.6)" }}>
-      <div className="anim-in rounded-3xl px-6 py-7 text-center shadow-2xl w-full" style={{ background: "#FAF3E4", maxWidth: 420 }}>
+      <div className="pop-in rounded-3xl px-6 py-7 text-center shadow-2xl w-full" style={{ background: "#FAF3E4", maxWidth: 420 }}>
         <div className="font-display text-2xl mb-1" style={{ color: "#22282A" }}>
           🎲 Lancer de dés
         </div>
@@ -1038,12 +1324,13 @@ function DiceRoller({ onClose }) {
               key={i}
               onClick={() => toggleKeep(i)}
               disabled={v == null}
-              className="w-16 h-16 rounded-2xl flex items-center justify-center text-4xl transition-transform"
+              className={`press w-16 h-16 rounded-2xl flex items-center justify-center text-4xl ${rolling && !kept[i] ? "dice-rolling" : ""}`}
               style={{
                 background: kept[i] ? "#D4A537" : "white",
                 border: `3px solid ${kept[i] ? "#96741F" : "#D8CDB2"}`,
                 transform: kept[i] ? "scale(1.05)" : "scale(1)",
                 color: "#22282A",
+                transition: "transform .2s ease, background .2s ease",
               }}
             >
               {v == null ? "?" : DICE_FACES[v]}
@@ -1054,17 +1341,17 @@ function DiceRoller({ onClose }) {
         <div className="flex flex-col gap-2">
           <button
             onClick={rollDice}
-            disabled={rollsLeft === 0}
-            className="w-full py-3 rounded-2xl font-display text-lg text-white transition-opacity"
+            disabled={rollsLeft === 0 || rolling}
+            className="press w-full py-3 rounded-2xl font-display text-lg text-white transition-opacity"
             style={{ background: "#96741F", opacity: rollsLeft === 0 ? 0.4 : 1 }}
           >
             {hasRolled ? `Relancer les dés non gardés (${rollsLeft} restant${rollsLeft > 1 ? "s" : ""})` : "Lancer les 5 dés"}
           </button>
           <div className="flex gap-2">
-            <button onClick={newTurn} className="flex-1 py-3 rounded-2xl font-bold" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+            <button onClick={newTurn} className="press flex-1 py-3 rounded-2xl font-bold" style={{ background: "#EFE7D4", color: "#5a5348" }}>
               Nouveau tour
             </button>
-            <button onClick={onClose} className="flex-1 py-3 rounded-2xl font-display text-white" style={{ background: "#2E9E7E" }}>
+            <button onClick={onClose} className="press flex-1 py-3 rounded-2xl font-display text-white" style={{ background: "#2E9E7E" }}>
               Fermer
             </button>
           </div>
@@ -1086,6 +1373,22 @@ function WinCelebration({ celebration, onClose }) {
 
     const winners = celebration.winners.length ? celebration.winners : [{ name: "Bravo", emoji: "🎉", color: "#D4A537" }];
     const sprites = winners.map((p) => avatarFor(p));
+
+    playFanfare();
+    vibrate([40, 60, 40, 60, 120]);
+
+    const confettiColors = ["#D4A537", "#4A7FE0", "#2E9E7E", "#C4432D", "#E63946", "#B5679E"];
+    const confetti = Array.from({ length: 44 }, (_, i) => ({
+      x: Math.random() * w,
+      y: -20 - Math.random() * h * 0.6,
+      vy: 2 + Math.random() * 3,
+      vx: (Math.random() - 0.5) * 1.6,
+      rot: Math.random() * Math.PI * 2,
+      vrot: (Math.random() - 0.5) * 0.25,
+      color: confettiColors[i % confettiColors.length],
+      w: 7 + Math.random() * 4,
+      h: 12 + Math.random() * 5,
+    }));
 
     const balls = [];
     let spawnCount = 0;
@@ -1115,6 +1418,19 @@ function WinCelebration({ celebration, onClose }) {
 
       spawnTimer++;
       if (spawnTimer % 10 === 0 && spawnCount < maxBalls) spawnBall();
+
+      confetti.forEach((c) => {
+        c.y += c.vy;
+        c.x += c.vx;
+        c.rot += c.vrot;
+        if (c.y > h + 20) return;
+        ctx.save();
+        ctx.translate(c.x, c.y);
+        ctx.rotate(c.rot);
+        ctx.fillStyle = c.color;
+        ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
+        ctx.restore();
+      });
 
       balls.forEach((b) => {
         b.vy += 0.55;
@@ -1172,7 +1488,7 @@ function WinCelebration({ celebration, onClose }) {
       <canvas ref={canvasRef} className="absolute inset-0" />
       {showPanel && (
         <div className="absolute inset-0 flex items-center justify-center px-6">
-          <div className="anim-in rounded-3xl px-8 py-7 text-center shadow-2xl" style={{ background: "#FAF3E4", maxWidth: 420 }}>
+          <div className="pop-in rounded-3xl px-8 py-7 text-center shadow-2xl" style={{ background: "#FAF3E4", maxWidth: 420 }}>
             <div className="text-5xl mb-2">🏆</div>
             <div className="font-display text-2xl mb-1" style={{ color: "#22282A" }}>
               Victoire !
@@ -1199,7 +1515,7 @@ function WinCelebration({ celebration, onClose }) {
                   })}
               </div>
             )}
-            <button onClick={onClose} className="px-6 py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#2E9E7E" }}>
+            <button onClick={onClose} className="press px-6 py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#2E9E7E" }}>
               Retour à l'accueil
             </button>
           </div>
