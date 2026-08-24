@@ -19,6 +19,7 @@ const GAMES = [
   { id: "millebornes", name: "Mille Bornes", accent: "#C4432D", accentDark: "#8C2F1F", icon: "🏁", tagline: "Premier arrivé à 1000 bornes" },
   { id: "molkky", name: "Molkky", accent: "#8B5E34", accentDark: "#5C3B1E", icon: "🪵", tagline: "Premier pile à 50 points" },
   { id: "petanque", name: "Pétanque", accent: "#9C8A6B", accentDark: "#6B5B3E", icon: "⚫", tagline: "Premier à 13 points" },
+  { id: "uno", name: "Uno", accent: "#E63946", accentDark: "#9C1C2B", icon: "🔄", tagline: "Premier à 500 points" },
 ];
 
 const YAMS_CATEGORIES = [
@@ -77,6 +78,13 @@ const ROUND_CONFIG = {
     unit: "pts",
     targetHint: "Premier à 13 points gagne. Seule l'équipe qui remporte la mène marque des points (1 à 6).",
     endWhen: (totals) => Object.values(totals).some((v) => v >= 13),
+  },
+  uno: {
+    compare: "higher",
+    target: 500,
+    unit: "pts",
+    targetHint: "Premier à 500 points gagne. À chaque manche, le gagnant marque les points des cartes restantes dans la main des autres (chiffres = valeur faciale, +2/Passe-tour/Inverse = 20, Joker/+4 = 50).",
+    endWhen: (totals) => Object.values(totals).some((v) => v >= 500),
   },
 };
 
@@ -352,7 +360,7 @@ function ThemeToggle({ theme, onToggle }) {
 /* ---------- Écran d'accueil ---------- */
 
 function Home({ theme, activeGames, maxActiveGames, onPick, onResume, onAbandon, onHistory }) {
-  const rotations = [-3, 2, -2, 3, -2, 2];
+  const rotations = [-3, 2, -2, 3];
   const atLimit = activeGames.length >= maxActiveGames;
   return (
     <div className="max-w-3xl mx-auto px-5 py-10">
@@ -406,7 +414,7 @@ function Home({ theme, activeGames, maxActiveGames, onPick, onResume, onAbandon,
             className="anim-in text-left rounded-2xl p-5 shadow-xl transition-transform hover:scale-105 hover:rotate-0"
             style={{
               background: `linear-gradient(160deg, ${g.accent}, ${g.accentDark})`,
-              transform: `rotate(${rotations[i]}deg)`,
+              transform: `rotate(${rotations[i % rotations.length]}deg)`,
               animationDelay: `${i * 60}ms`,
               opacity: atLimit ? 0.45 : 1,
               cursor: atLimit ? "not-allowed" : "pointer",
@@ -711,7 +719,92 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
   );
 }
 
-/* ---------- Plateau à manches (Skyjo / Skip-Bo / Mille Bornes) ---------- */
+/* ---------- Jauges animées Skyjo (avatars qui s'approchent de 100) ---------- */
+
+function SkyjoGauges({ players, totals, theme, target }) {
+  return (
+    <div className="flex flex-col gap-4 mb-6 anim-in">
+      {players.map((p) => {
+        const a = avatarFor(p);
+        const raw = Math.max(0, totals[p.id] || 0);
+        const pct = Math.min(100, (raw / target) * 100);
+        const avatarPct = Math.max(4, Math.min(96, pct));
+        const danger = pct >= 80;
+        return (
+          <div key={p.id}>
+            <div className="flex justify-between text-xs font-bold mb-1" style={{ color: theme.onBgSoft }}>
+              <span>
+                {a.emoji} {p.name}
+              </span>
+              <span>
+                {raw} / {target}
+              </span>
+            </div>
+            <div className="relative h-7 rounded-full" style={{ background: "rgba(255,255,255,0.15)" }}>
+              <div
+                className="h-7 rounded-full"
+                style={{
+                  width: `${pct}%`,
+                  background: danger ? "linear-gradient(90deg,#E0752E,#C4432D)" : a.color,
+                  transition: "width .6s ease-out, background .4s ease",
+                }}
+              />
+              <div
+                className="absolute top-1/2 text-2xl"
+                style={{ left: `${avatarPct}%`, transform: "translate(-50%, -50%)", transition: "left .6s ease-out" }}
+              >
+                {a.emoji}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------- Mini plateau Mille Bornes (avatars qui avancent vers 1000) ---------- */
+
+function MilleBornesTrack({ players, totals, theme, target }) {
+  return (
+    <div className="mb-6 anim-in rounded-2xl p-4" style={{ background: "rgba(255,255,255,0.08)" }}>
+      <div className="flex flex-col gap-4">
+        {players.map((p) => {
+          const a = avatarFor(p);
+          const raw = Math.max(0, totals[p.id] || 0);
+          const pct = Math.max(3, Math.min(97, (raw / target) * 100));
+          return (
+            <div key={p.id} className="flex items-center gap-2">
+              <span className="text-[11px] font-bold w-16 truncate" style={{ color: theme.onBgSoft }}>
+                {p.name}
+              </span>
+              <div className="relative flex-1 h-8">
+                <div
+                  className="absolute left-0 right-0 rounded-full"
+                  style={{ top: "50%", height: 3, transform: "translateY(-50%)", background: "repeating-linear-gradient(90deg, rgba(255,255,255,0.4) 0 12px, transparent 12px 24px)" }}
+                />
+                <div
+                  className="absolute top-1/2 text-2xl"
+                  style={{ left: `${pct}%`, transform: "translate(-50%, -50%)", transition: "left .6s ease-out" }}
+                >
+                  {a.emoji}
+                </div>
+              </div>
+              <span className="text-[11px] font-bold" style={{ color: theme.onBgFaint }}>
+                {raw}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="text-center text-xs mt-2" style={{ color: theme.onBgFaint }}>
+        0 ─────────────────────── 🏁 {target}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Plateau à manches (Skyjo / Skip-Bo / Mille Bornes / Molkky / Pétanque / Uno) ---------- */
 
 function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
   const cfg = ROUND_CONFIG[game.gameId];
@@ -782,6 +875,9 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
             </div>
           ))}
         </div>
+
+        {game.gameId === "skyjo" && <SkyjoGauges players={players} totals={t} theme={theme} target={cfg.target} />}
+        {game.gameId === "millebornes" && <MilleBornesTrack players={players} totals={t} theme={theme} target={cfg.target} />}
 
         {cfg.targetHint && (
           <div className="text-center text-sm mb-4" style={{ color: theme.onBgFaint }}>
