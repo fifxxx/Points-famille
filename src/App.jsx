@@ -88,6 +88,9 @@ const ROUND_CONFIG = {
   },
 };
 
+// Jeux pour lesquels on propose de choisir/tirer au sort qui commence.
+const START_PICKER_GAMES = ["yams", "uno", "skyjo", "skipbo", "millebornes"];
+
 const THEMES = {
   night: {
     key: "night",
@@ -271,14 +274,16 @@ export default function App() {
     setView("setup");
   }
 
-  function beginGame(players) {
+  function beginGame(players, startingPlayerId) {
     const gameDef = GAMES.find((g) => g.id === pendingGameId);
-    const data = pendingGameId === "yams" ? { scores: {}, currentTurn: 0 } : { rounds: [] };
+    const startIdx = Math.max(0, players.findIndex((p) => p.id === startingPlayerId));
+    const data = pendingGameId === "yams" ? { scores: {}, currentTurn: startIdx } : { rounds: [] };
     const game = {
       id: uid(),
       gameId: pendingGameId,
       gameName: gameDef.name,
       players,
+      startingPlayerId: startingPlayerId || undefined,
       data,
       startedAt: new Date().toISOString(),
     };
@@ -623,6 +628,10 @@ function Setup({ theme, gameId, onCancel, onStart }) {
   const gameDef = GAMES.find((g) => g.id === gameId);
   const [selected, setSelected] = useState([]);
   const [customName, setCustomName] = useState("");
+  const [startingPlayerId, setStartingPlayerId] = useState(null);
+  const [showWheel, setShowWheel] = useState(false);
+  const needsStartingPlayer = START_PICKER_GAMES.includes(gameId);
+  const effectiveStartingId = selected.some((p) => p.id === startingPlayerId) ? startingPlayerId : null;
 
   function toggleFamily(member) {
     const exists = selected.find((p) => p.familyKey === member.key);
@@ -722,14 +731,165 @@ function Setup({ theme, gameId, onCancel, onStart }) {
         )}
       </div>
 
+      {needsStartingPlayer && selected.length >= 2 && (
+        <div className="rounded-2xl p-5 anim-in mt-4" style={{ background: "#FAF3E4" }}>
+          <div className="font-display text-lg mb-3" style={{ color: "#22282A" }}>
+            Qui commence ?
+          </div>
+          <div className="flex flex-wrap gap-3 mb-4">
+            {selected.map((p) => {
+              const a = avatarFor(p);
+              const active = effectiveStartingId === p.id;
+              return (
+                <button
+                  key={p.id}
+                  onClick={() => setStartingPlayerId(p.id)}
+                  className={`press flex flex-col items-center gap-1 px-3 py-2 rounded-2xl ${active ? "glow-ring" : ""}`}
+                  style={{ background: active ? a.color : "#EFE7D4" }}
+                >
+                  <span className="text-2xl">{a.emoji}</span>
+                  <span className="text-xs font-bold" style={{ color: active ? "white" : "#5a5348" }}>
+                    {p.name}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <button onClick={() => setShowWheel(true)} className="press w-full py-3 rounded-2xl font-display text-white" style={{ background: "#96741F" }}>
+            🎡 Tirer au sort
+          </button>
+          {effectiveStartingId && (
+            <div className="text-center text-xs mt-2" style={{ color: "#96741F" }}>
+              {selected.find((p) => p.id === effectiveStartingId)?.name} commence
+            </div>
+          )}
+        </div>
+      )}
+
       <button
         disabled={!canStart}
-        onClick={() => onStart(selected)}
+        onClick={() => onStart(selected, effectiveStartingId)}
         className="press w-full mt-6 py-4 rounded-2xl font-display text-xl text-white transition-opacity"
         style={{ background: canStart ? gameDef.accent : "#5a5348", opacity: canStart ? 1 : 0.5 }}
       >
         {canStart ? `C'est parti ! (${selected.length} joueurs)` : "Choisissez 2 à 5 joueurs"}
       </button>
+
+      {showWheel && (
+        <WheelPicker
+          players={selected}
+          onPick={(id) => {
+            setStartingPlayerId(id);
+            setShowWheel(false);
+          }}
+          onClose={() => setShowWheel(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ---------- Roue pour tirer au sort qui commence ---------- */
+
+function WheelPicker({ players, onPick, onClose }) {
+  const [rotation, setRotation] = useState(0);
+  const [spinning, setSpinning] = useState(false);
+  const [resultId, setResultId] = useState(null);
+  const segAngle = 360 / players.length;
+
+  function spin() {
+    if (spinning) return;
+    setResultId(null);
+    const idx = Math.floor(Math.random() * players.length);
+    const targetCenter = idx * segAngle + segAngle / 2;
+    const spins = 5 + Math.floor(Math.random() * 2);
+    const finalRotation = rotation - (rotation % 360) + spins * 360 + (360 - targetCenter);
+    setSpinning(true);
+    playRoll();
+    vibrate([10, 20, 10, 20, 10]);
+    setRotation(finalRotation);
+    setTimeout(() => {
+      setSpinning(false);
+      setResultId(players[idx].id);
+      playFanfare();
+      vibrate([30, 50, 30]);
+    }, 3200);
+  }
+
+  const winner = players.find((p) => p.id === resultId);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: "rgba(8,12,10,0.65)" }}>
+      <div className="pop-in rounded-3xl px-6 py-7 text-center shadow-2xl w-full" style={{ background: "#FAF3E4", maxWidth: 380 }}>
+        <div className="font-display text-2xl mb-4" style={{ color: "#22282A" }}>
+          🎡 Qui commence ?
+        </div>
+
+        <div className="relative mx-auto mb-6" style={{ width: 240, height: 240 }}>
+          <div className="absolute left-1/2 z-10" style={{ top: -6, transform: "translateX(-50%)" }}>
+            <div style={{ width: 0, height: 0, borderLeft: "10px solid transparent", borderRight: "10px solid transparent", borderTop: "18px solid #22282A" }} />
+          </div>
+          <div
+            className="rounded-full relative"
+            style={{
+              width: 240,
+              height: 240,
+              background: `conic-gradient(${players.map((p, i) => `${avatarFor(p).color} ${i * segAngle}deg ${(i + 1) * segAngle}deg`).join(", ")})`,
+              transform: `rotate(${rotation}deg)`,
+              transition: spinning ? "transform 3.2s cubic-bezier(.12,.65,.1,1)" : "none",
+              border: "5px solid #FAF3E4",
+              boxShadow: "0 4px 18px rgba(0,0,0,0.35)",
+            }}
+          >
+            {players.map((p, i) => {
+              const angle = i * segAngle + segAngle / 2;
+              const rad = (angle * Math.PI) / 180;
+              const r = 85;
+              const x = 120 + r * Math.sin(rad);
+              const y = 120 - r * Math.cos(rad);
+              return (
+                <div key={p.id} className="absolute text-2xl" style={{ left: x, top: y, transform: "translate(-50%,-50%)" }}>
+                  {avatarFor(p).emoji}
+                </div>
+              );
+            })}
+          </div>
+          <div
+            className="absolute rounded-full"
+            style={{ width: 24, height: 24, left: "50%", top: "50%", transform: "translate(-50%,-50%)", background: "#FAF3E4", border: "3px solid #22282A" }}
+          />
+        </div>
+
+        {winner ? (
+          <div className="pop-in mb-5">
+            <div className="text-sm mb-1" style={{ color: "#5a5348" }}>
+              C'est parti pour
+            </div>
+            <div className="font-display text-2xl" style={{ color: "#22282A" }}>
+              {avatarFor(winner).emoji} {winner.name}
+            </div>
+          </div>
+        ) : (
+          <div className="text-sm mb-5" style={{ color: "#5a5348" }}>
+            {spinning ? "La roue tourne…" : "Touche pour lancer la roue"}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2">
+          {!winner ? (
+            <button onClick={spin} disabled={spinning} className="press w-full py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#96741F", opacity: spinning ? 0.6 : 1 }}>
+              Tourner la roue
+            </button>
+          ) : (
+            <button onClick={() => onPick(winner.id)} className="press w-full py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#2E9E7E" }}>
+              Valider {winner.name}
+            </button>
+          )}
+          <button onClick={onClose} className="press w-full py-3 rounded-2xl font-bold" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+            Annuler
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -802,6 +962,7 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
   const [showDice, setShowDice] = useState(false);
   const currentTurn = game.data.currentTurn ?? 0;
   const currentPlayer = players[currentTurn] || players[0];
+  const focusEmptyRef = useRef({});
 
   function setScore(playerId, catKey, value) {
     const next = {
@@ -824,6 +985,21 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
   }
   function nextTurn() {
     setTurn((currentTurn + 1) % players.length);
+  }
+
+  // Mémorise si la case était vide au moment où on la touche, pour ne faire
+  // avancer le tour que lorsqu'un score est réellement rempli (pas une correction).
+  function handleFocusCell(playerId, catKey) {
+    focusEmptyRef.current[`${playerId}-${catKey}`] = (scores[playerId] || {})[catKey] === undefined;
+  }
+  function handleBlurCell(playerId, catKey) {
+    const key = `${playerId}-${catKey}`;
+    const wasEmpty = focusEmptyRef.current[key];
+    const nowValue = (scores[playerId] || {})[catKey];
+    delete focusEmptyRef.current[key];
+    if (wasEmpty && nowValue !== undefined && playerId === currentPlayer.id && players.length > 1) {
+      nextTurn();
+    }
   }
 
   function upperSum(pid) {
@@ -898,6 +1074,9 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
                       type="number"
                       value={(scores[p.id] || {})[cat.key] ?? ""}
                       onChange={(e) => setScore(p.id, cat.key, e.target.value)}
+                      onFocus={() => handleFocusCell(p.id, cat.key)}
+                      onBlur={() => handleBlurCell(p.id, cat.key)}
+                      onKeyDown={(e) => e.key === "Enter" && e.target.blur()}
                       className="w-14 text-center py-2.5 outline-none bg-transparent font-bold text-base"
                       style={{ color: "#22282A" }}
                       placeholder={cat.fixed ? String(cat.fixed) : "–"}
@@ -1120,6 +1299,11 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
     <div className="pb-32">
       <Header theme={theme} game={game} onQuit={onQuit} />
       <div className="max-w-3xl mx-auto px-4 mt-4">
+        {game.startingPlayerId && rounds.length === 0 && (
+          <div className="text-center text-xs mb-3 anim-in" style={{ color: theme.onBgFaint }}>
+            🎬 {players.find((p) => p.id === game.startingPlayerId)?.name} commence
+          </div>
+        )}
         <div className="flex justify-center gap-4 mb-5 flex-wrap anim-in">
           {players.map((p) => (
             <div key={p.id} className="flex flex-col items-center gap-1">
