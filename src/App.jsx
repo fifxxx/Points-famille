@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { doc, onSnapshot, setDoc } from "firebase/firestore";
 import { db, SHARED_DOC_PATH } from "./firebase";
+import * as Blocs from "./blocs";
 
 /* ---------- Données de référence ---------- */
 
@@ -378,6 +379,7 @@ const SECRETS = [
   { id: "triple", icon: "🎰", name: "Triplé", hint: "Un score à trois chiffres, tous les mêmes." },
   { id: "fanny", icon: "🙈", name: "Fanny", hint: "À la pétanque, perdre 13 à 0 porte un prénom." },
   { id: "splash", icon: "💦", name: "Plouf", hint: "Au Molkky, vouloir trop en faire se paie cher." },
+  { id: "avalanche", icon: "🌋", name: "Avalanche", hint: "Dans Blocs en folie, quatre lignes d'un seul coup." },
 ];
 function readFound() {
   try {
@@ -682,6 +684,7 @@ export default function App() {
   const [activeGames, setActiveGames] = useState([]);
   const [openGameId, setOpenGameId] = useState(null);
   const [history, setHistory] = useState([]);
+  const [records, setRecords] = useState({});
   const [theme, setTheme] = useState(() => THEMES[localStorage.getItem("theme-pref") || "night"]);
   const [celebration, setCelebration] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
@@ -718,6 +721,7 @@ export default function App() {
           setActiveGames([]);
         }
         setHistory(data.history ?? []);
+        setRecords(data.blocs ?? {});
         setReady(true);
       },
       (err) => {
@@ -1005,6 +1009,11 @@ export default function App() {
               theme={theme}
               season={season}
               onDisco={() => setDisco(true)}
+              records={records}
+              onArcade={() => {
+                setView("blocs");
+                window.scrollTo(0, 0);
+              }}
               activeGames={activeGames}
               maxActiveGames={MAX_ACTIVE_GAMES}
               onPick={startSetup}
@@ -1025,6 +1034,7 @@ export default function App() {
               onQuit={() => setView("home")}
             />
           )}
+          {view === "blocs" && <BlocsScreen theme={theme} records={records} onRecord={(id, score) => saveShared({ blocs: { [id]: score } })} onBack={() => setView("home")} />}
           {view === "history" && <History theme={theme} history={history} onBack={() => setView("home")} onDelete={requestDeleteHistory} />}
         </div>
       </div>
@@ -1146,7 +1156,8 @@ function BouncyTitle({ text, color }) {
 
 const ICON_MOVES = { yams: "ic-roll", skyjo: "ic-flip", skipbo: "ic-sway", millebornes: "ic-drive", molkky: "ic-topple", petanque: "ic-bowl", uno: "ic-spin" };
 
-function Home({ theme, season, activeGames, maxActiveGames, onPick, onResume, onAbandon, onHistory, onDisco }) {
+function Home({ theme, season, activeGames, maxActiveGames, onPick, onResume, onAbandon, onHistory, onDisco, records, onArcade }) {
+  const champion = ARCADE_PLAYERS.filter((p) => records[p.id] > 0).sort((a, b) => records[b.id] - records[a.id])[0];
   const rotations = [-3, 2, -2, 3];
   const atLimit = activeGames.length >= maxActiveGames;
   const [showSecrets, setShowSecrets] = useState(false);
@@ -1244,6 +1255,23 @@ function Home({ theme, season, activeGames, maxActiveGames, onPick, onResume, on
           </div>
         ))}
       </div>
+
+      <button
+        onClick={(e) => {
+          burstFrom(e.currentTarget, ["🧱", "⭐", "💣"], 16, 9);
+          playPop();
+          vibrate(12);
+          onArcade();
+        }}
+        className="press shine relative overflow-hidden w-full text-left rounded-2xl p-5 mt-8 shadow-xl flex items-center gap-4"
+        style={{ background: "#17262F", border: "3px solid #F7D154" }}
+      >
+        <span className="text-5xl inline-block ic-topple">🧱</span>
+        <span className="flex-1 min-w-0">
+          <span className="block font-display text-2xl text-white">Blocs en folie</span>
+          <span className="block text-sm text-white">{champion ? `À battre : ${champion.name} ${avatarFor(champion).emoji} ${records[champion.id]}` : "Le mini-jeu à jouer seul. Qui aura le premier record ?"}</span>
+        </span>
+      </button>
 
       <div className="flex flex-col items-center gap-3 mt-10 relative">
         <button onClick={onHistory} className="press px-5 py-3 rounded-2xl font-bold" style={{ background: "#FAF3E4", color: "#22282A" }}>
@@ -2700,6 +2728,698 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
         />
       )}
       {showTarget && <TargetDialog presets={cfg.presets} current={target} players={players} totals={t} accent={gameDef.accentDark} onApply={changeTarget} onClose={() => setShowTarget(false)} />}
+    </div>
+  );
+}
+
+/* ---------- Mini-jeu « Blocs en folie » ---------- */
+
+const ARCADE_PLAYERS = [...FAMILY.map((m) => ({ id: m.key, name: m.name, familyKey: m.key })), { id: "invite", name: "Invité" }];
+
+function drawBloc(ctx, x, y, s, color, { lookX = 0, lookY = 0, mood = "ok", blink = false, squash = 0, scale = 1, spin = 0, alpha = 1 } = {}) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(x + s / 2, y + s);
+  ctx.scale(scale * (1 + squash * 0.16), scale * (1 - squash * 0.24));
+  ctx.translate(0, -s / 2);
+  if (spin) ctx.rotate(spin);
+  const h = s / 2 - 1;
+  const r = s * 0.26;
+  ctx.beginPath();
+  ctx.roundRect(-h, -h, h * 2, h * 2, r);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = "rgba(0,0,0,.16)";
+  ctx.fillRect(-h, h - s * 0.16, h * 2, s * 0.16);
+  ctx.fillStyle = "rgba(255,255,255,.28)";
+  ctx.fillRect(-h, -h, h * 2, s * 0.12);
+  ctx.restore();
+  const ex = s * 0.18;
+  const ey = -s * 0.06;
+  const er = s * 0.135;
+  if (mood === "ko" || blink) {
+    ctx.strokeStyle = "#22282A";
+    ctx.lineWidth = Math.max(1.4, s * 0.06);
+    ctx.lineCap = "round";
+    [-ex, ex].forEach((cx) => {
+      const k = er * 0.75;
+      ctx.beginPath();
+      ctx.moveTo(cx - k, mood === "ko" ? ey - k : ey);
+      ctx.lineTo(cx + k, mood === "ko" ? ey + k : ey);
+      if (mood === "ko") {
+        ctx.moveTo(cx + k, ey - k);
+        ctx.lineTo(cx - k, ey + k);
+      }
+      ctx.stroke();
+    });
+  } else {
+    [-ex, ex].forEach((cx) => {
+      ctx.beginPath();
+      ctx.arc(cx, ey, er * (mood === "peur" ? 1.25 : 1), 0, 7);
+      ctx.fillStyle = "white";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cx + lookX * er * 0.45, ey + lookY * er * 0.45, er * 0.52, 0, 7);
+      ctx.fillStyle = "#22282A";
+      ctx.fill();
+    });
+  }
+  ctx.beginPath();
+  if (mood === "peur") ctx.arc(0, s * 0.22, s * 0.07, 0, 7);
+  else ctx.arc(0, s * 0.13, s * 0.11, 0.25, Math.PI - 0.25);
+  if (mood === "peur") {
+    ctx.fillStyle = "#22282A";
+    ctx.fill();
+  } else if (mood !== "ko") {
+    ctx.strokeStyle = "#22282A";
+    ctx.lineWidth = Math.max(1.2, s * 0.05);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawEmoji(ctx, emoji, cx, cy, size) {
+  ctx.drawImage(emojiSprite(emoji), cx - size * 0.66, cy - size * 0.66, size * 1.33, size * 1.33);
+}
+
+function BlocsGame({ player, record, onEnd, onQuitRef }) {
+  const holderRef = useRef(null);
+  const canvasRef = useRef(null);
+  const nextRef = useRef(null);
+  const api = useRef({});
+  const onEndRef = useRef(onEnd);
+  onEndRef.current = onEnd;
+  const [hud, setHud] = useState({ score: 0, lines: 0, level: 1 });
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext("2d");
+    const nctx = nextRef.current.getContext("2d");
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const g = Blocs.createGame();
+    const held = {};
+    let cell = 20;
+    let raf;
+    let last = performance.now();
+    let fall = 0;
+    let ground = 0;
+    let resets = 0;
+    let shownX = g.piece.x;
+    let shownY = g.piece.y;
+    let clearing = null;
+    let isPaused = false;
+    let ended = false;
+    let bump = 0;
+    let texts = [];
+    let shards = [];
+    const timers = [];
+
+    const refreshHud = () => setHud({ score: g.score, lines: g.lines, level: g.level });
+    function setPause(v) {
+      if (ended) return;
+      isPaused = v;
+      Object.keys(held).forEach((k) => delete held[k]);
+      setPaused(v);
+    }
+    const playing = () => !isPaused && !ended && !clearing && g.piece;
+
+    function resize() {
+      const box = holderRef.current.getBoundingClientRect();
+      cell = Math.max(12, Math.floor(Math.min(box.width / Blocs.COLS, box.height / Blocs.ROWS)));
+      canvas.style.width = `${cell * Blocs.COLS}px`;
+      canvas.style.height = `${cell * Blocs.ROWS}px`;
+      canvas.width = cell * Blocs.COLS * dpr;
+      canvas.height = cell * Blocs.ROWS * dpr;
+    }
+    function say(text, y, color = "#FFFFFF", size = 1) {
+      texts.push({ text, y: Math.max(2.5, y), color, size, life: 1 });
+    }
+    function shatter(x, y, color, n = 5) {
+      for (let i = 0; i < n; i++) shards.push({ x: x + 0.5, y: y + 0.5, vx: (Math.random() - 0.5) * 11, vy: -3 - Math.random() * 8, color, size: 0.12 + Math.random() * 0.2, life: 1 });
+    }
+    function settle() {
+      if (ground && resets < 12) {
+        ground = 0;
+        resets += 1;
+      }
+    }
+    function shift(dx) {
+      if (!playing() || !Blocs.move(g, dx, 0)) return false;
+      settle();
+      beep(300, 0.025, "square", 0.02);
+      return true;
+    }
+    function turn() {
+      if (!playing()) return;
+      if (Blocs.rotate(g)) {
+        settle();
+        shownX = g.piece.x;
+        beep(520, 0.05, "triangle", 0.05);
+        vibrate(6);
+      } else beep(140, 0.05, "square", 0.02);
+    }
+    function softDrop() {
+      if (!playing() || !Blocs.move(g, 0, 1)) return false;
+      g.score += 1;
+      fall = 0;
+      refreshHud();
+      return true;
+    }
+    function hardDrop() {
+      if (!playing()) return;
+      const d = Blocs.dropDistance(g);
+      g.piece.y += d;
+      g.score += d * 2;
+      shownY = g.piece.y;
+      bump = 1;
+      beep(110, 0.09, "sine", 0.12);
+      vibrate(18);
+      land();
+    }
+    function spawnNext() {
+      Blocs.spawn(g);
+      shownX = g.piece.x;
+      shownY = g.piece.y - 1;
+      fall = 0;
+      ground = 0;
+      resets = 0;
+      if (g.over) finish();
+    }
+    function land() {
+      delete held.down;
+      const e = Blocs.lock(g);
+      if (e.bomb) {
+        e.blown.forEach((b) => shatter(b.x, b.y, b.color, 6));
+        shards.push(...Array.from({ length: 14 }, () => ({ x: e.bomb.x + 0.5, y: e.bomb.y + 0.5, vx: (Math.random() - 0.5) * 18, vy: (Math.random() - 0.7) * 16, color: pick(["#F7D154", "#F2716B", "#FFFFFF"]), size: 0.3, life: 1 })));
+        say("BOUM !", e.bomb.y - 1, "#F7D154", 1.4);
+        bump = 2;
+        beep(70, 0.4, "sawtooth", 0.1);
+        vibrate([30, 30, 60]);
+      } else {
+        beep(170, 0.05, "sine", 0.07);
+      }
+      if (e.rows.length) {
+        const n = e.rows.length;
+        const y = e.rows[0] - 0.5;
+        clearing = { rows: e.rows, t: 0 };
+        say(["", `+${e.points}`, `Double ! +${e.points}`, `Triple ! +${e.points}`, `AVALANCHE ! +${e.points}`][n], y, n > 2 ? "#F7D154" : "#FFFFFF", 0.9 + n * 0.12);
+        if (e.combo > 1) say(`Combo x${e.combo}`, y + 1.6, "#EE86B4", 0.95);
+        for (let i = 0; i < n + 1; i++) beep(440 * Math.pow(1.26, i + Math.min(4, e.combo - 1)), 0.12, "triangle", 0.07, i * 0.07);
+        vibrate(n > 2 ? [30, 30, 30, 30, 80] : 20);
+        if (n > 1) burstFrom(canvas, [avatarFor(player).emoji, "⭐"], n * 6, 7 + n);
+        if (n === 4) {
+          bump = 2;
+          rain([avatarFor(player).emoji, "⭐"], 24);
+        }
+        if (e.levelUp) {
+          say(`Niveau ${g.level}`, y - 1.8, "#7CC36A", 1.3);
+          timers.push(setTimeout(playTada, 350));
+        }
+      } else spawnNext();
+      refreshHud();
+    }
+    function finish() {
+      if (ended) return;
+      ended = true;
+      g.over = true;
+      [330, 262, 208, 165].forEach((f, i) => beep(f, 0.22, "triangle", 0.07, i * 0.17));
+      vibrate([80, 60, 120]);
+      timers.push(setTimeout(() => onEndRef.current({ score: g.score, lines: g.lines, level: g.level, avalanche: g.best === 4 }), 1500));
+    }
+
+    function step(now) {
+      const dt = Math.min(50, now - last);
+      last = now;
+      if (!isPaused) update(dt, now);
+      render(now);
+      raf = requestAnimationFrame(step);
+    }
+    function update(dt, now) {
+      const ease = 1 - Math.pow(0.0006, dt / 160);
+      if (clearing) {
+        clearing.t += dt / 320;
+        if (clearing.t >= 1) {
+          const rows = clearing.rows;
+          clearing = null;
+          Blocs.collapse(g, rows);
+          spawnNext();
+        }
+      } else if (playing()) {
+        Object.keys(held).forEach((k) => {
+          const hold = held[k];
+          while (held[k] === hold && now >= hold.next) {
+            hold.next += hold.every;
+            hold.run();
+          }
+        });
+        if (playing()) {
+          if (Blocs.dropDistance(g) > 0) {
+            fall += dt;
+            ground = 0;
+            if (fall >= Blocs.fallDelay(g.level)) {
+              fall = 0;
+              Blocs.move(g, 0, 1);
+            }
+          } else {
+            ground += dt;
+            if (ground > 480) land();
+          }
+        }
+      }
+      if (g.piece) {
+        shownX += (g.piece.x - shownX) * ease;
+        shownY += (g.piece.y - shownY) * ease;
+      }
+      g.board.forEach((row) =>
+        row.forEach((c) => {
+          if (!c) return;
+          if (c.off < 0) {
+            c.off = Math.min(0, c.off + dt * 0.014);
+            if (c.off === 0) c.squash = 1;
+          } else c.squash *= Math.pow(0.02, dt / 260);
+        })
+      );
+      bump *= Math.pow(0.01, dt / 220);
+      texts = texts.filter((t) => (t.life -= dt / 1100) > 0);
+      shards = shards.filter((s) => {
+        s.vy += dt * 0.03;
+        s.x += (s.vx * dt) / 1000;
+        s.y += (s.vy * dt) / 1000;
+        return (s.life -= dt / 800) > 0;
+      });
+    }
+    function render(now) {
+      const W = cell * Blocs.COLS;
+      const H = cell * Blocs.ROWS;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = "#17262F";
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "rgba(255,255,255,.035)";
+      for (let x = 0; x < Blocs.COLS; x += 2) ctx.fillRect(x * cell, 0, cell, H);
+      ctx.save();
+      if (!REDUCED_MOTION) ctx.translate(Math.sin(now / 18) * bump * 3, bump * 4);
+      const danger = Blocs.stackHeight(g) >= 12;
+      const px = shownX + (g.piece ? g.piece.cells[0].length / 2 : 0);
+      g.board.forEach((row, y) => {
+        const going = clearing && clearing.rows.includes(y);
+        row.forEach((c, x) => {
+          if (!c) return;
+          const dx = px - x - 0.5;
+          const dy = shownY - y;
+          const len = Math.hypot(dx, dy) || 1;
+          const t = going ? Math.max(0, Math.min(1, clearing.t * 1.7 - x * 0.07)) : 0;
+          drawBloc(ctx, x * cell, (y + c.off) * cell, cell, c.color, {
+            lookX: dx / len,
+            lookY: dy / len,
+            mood: ended ? "ko" : danger && y < 9 ? "peur" : "ok",
+            blink: (now / 1000 + c.seed * 9) % 4.5 < 0.13,
+            squash: c.squash,
+            scale: going ? 1 + t * 0.25 - t * t * 1.25 : 1,
+            spin: t * 2.4,
+          });
+          if (going && t > 0.55 && !c.broken) {
+            c.broken = true;
+            shatter(x, y, c.color, 4);
+          }
+        });
+      });
+      if (g.piece && !ended) {
+        const p = g.piece;
+        const d = Blocs.dropDistance(g);
+        const each = (fn) => p.cells.forEach((row, r) => row.forEach((v, c) => v && fn(r, c)));
+        if (d > 0) {
+          ctx.strokeStyle = p.def.bomb ? "#F7D154" : p.def.color;
+          ctx.globalAlpha = 0.75;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 4]);
+          each((r, c) => {
+            ctx.beginPath();
+            ctx.roundRect((p.x + c) * cell + 3, (p.y + d + r) * cell + 3, cell - 6, cell - 6, cell * 0.2);
+            ctx.stroke();
+          });
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
+        }
+        const sy = Math.min(shownY, p.y);
+        each((r, c) => {
+          if (p.def.bomb) drawEmoji(ctx, "💣", (shownX + 0.5) * cell, (sy + 0.5) * cell, cell * (0.95 + Math.sin(now / 90) * 0.07));
+          else drawBloc(ctx, (shownX + c) * cell, (sy + r) * cell, cell, p.def.color, { lookY: 1, blink: (now / 1000) % 3 < 0.12 });
+        });
+      }
+      shards.forEach((s) => {
+        ctx.globalAlpha = Math.max(0, s.life);
+        ctx.fillStyle = s.color;
+        ctx.fillRect(s.x * cell, s.y * cell, s.size * cell, s.size * cell);
+      });
+      ctx.globalAlpha = 1;
+      ctx.textAlign = "center";
+      ctx.lineJoin = "round";
+      texts.forEach((t) => {
+        ctx.globalAlpha = Math.min(1, t.life * 2.5);
+        const pop = 1 + Math.max(0, t.life - 0.85) * 3;
+        let size = cell * 0.95 * t.size * pop;
+        ctx.font = `800 ${size}px 'Baloo 2', sans-serif`;
+        const w = ctx.measureText(t.text).width;
+        if (w > W - 12) {
+          size *= (W - 12) / w;
+          ctx.font = `800 ${size}px 'Baloo 2', sans-serif`;
+        }
+        const y = (t.y - (1 - t.life) * 1.6) * cell;
+        ctx.strokeStyle = "#17262F";
+        ctx.lineWidth = 6;
+        ctx.strokeText(t.text, W / 2, y);
+        ctx.fillStyle = t.color;
+        ctx.fillText(t.text, W / 2, y);
+      });
+      ctx.restore();
+
+      const n = 48;
+      nctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      nctx.clearRect(0, 0, n, n);
+      const cells = g.next.cells;
+      const s = Math.min(15, (n - 4) / Math.max(cells.length, cells[0].length));
+      if (g.next.bomb) drawEmoji(nctx, "💣", n / 2, n / 2, 28);
+      else cells.forEach((row, r) => row.forEach((v, c) => v && drawBloc(nctx, (n - cells[0].length * s) / 2 + c * s, (n - cells.length * s) / 2 + r * s, s, g.next.color)));
+    }
+
+    const actions = {
+      left: { run: () => shift(-1), wait: 190, every: 60 },
+      right: { run: () => shift(1), wait: 190, every: 60 },
+      down: { run: softDrop, wait: 60, every: 45 },
+    };
+    function press(name) {
+      if (name === "turn") turn();
+      else if (name === "drop") hardDrop();
+      else if (!held[name] && playing()) {
+        const a = actions[name];
+        a.run();
+        held[name] = { run: a.run, every: a.every, next: performance.now() + a.wait };
+      }
+    }
+    const release = (name) => delete held[name];
+
+    const KEYS = { ArrowLeft: "left", ArrowRight: "right", ArrowDown: "down", ArrowUp: "turn", " ": "drop" };
+    function onKeyDown(e) {
+      if (e.key === "p" || e.key === "Escape") setPause(!isPaused);
+      const name = KEYS[e.key];
+      if (!name || isPaused) return;
+      e.preventDefault();
+      if (!e.repeat) press(name);
+    }
+    const onKeyUp = (e) => KEYS[e.key] && release(KEYS[e.key]);
+
+    // Au doigt sur le plateau : glisser pour déplacer, toucher pour tourner, lancer vers le bas pour lâcher.
+    let touch = null;
+    function onDown(e) {
+      if (touch) return;
+      e.preventDefault();
+      canvas.setPointerCapture(e.pointerId);
+      touch = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: performance.now(), piece: g.piece, moved: false };
+    }
+    function onMove(e) {
+      if (!touch || e.pointerId !== touch.id || touch.piece !== g.piece) return;
+      const pitch = cell * 0.9;
+      while (Math.abs(e.clientX - touch.x) >= pitch) {
+        const dir = Math.sign(e.clientX - touch.x);
+        shift(dir);
+        touch.x += dir * pitch;
+        touch.moved = true;
+      }
+      if (performance.now() - touch.at > 220) {
+        while (e.clientY - touch.y >= pitch) {
+          softDrop();
+          touch.y += pitch;
+          touch.moved = true;
+        }
+      }
+    }
+    function onUp(e) {
+      if (!touch || e.pointerId !== touch.id) return;
+      const dx = Math.abs(e.clientX - touch.x0);
+      const dy = e.clientY - touch.y0;
+      const ms = performance.now() - touch.at;
+      const same = touch.piece === g.piece;
+      const moved = touch.moved;
+      touch = null;
+      if (e.type === "pointercancel" || !same) return;
+      if (!moved && dx < 12 && Math.abs(dy) < 12 && ms < 400) turn();
+      else if (dy > 45 && dy > dx * 1.5 && ms < 260) hardDrop();
+    }
+    const onHide = () => document.hidden && setPause(true);
+    const onBlur = () => setPause(true);
+
+    api.current = { press, release, setPause, toggle: () => setPause(!isPaused) };
+    onQuitRef.current = () => (ended ? null : { score: g.score, lines: g.lines, level: g.level, avalanche: g.best === 4 });
+    nextRef.current.width = nextRef.current.height = 48 * dpr;
+    resize();
+    const watcher = new ResizeObserver(resize);
+    watcher.observe(holderRef.current);
+    canvas.addEventListener("pointerdown", onDown);
+    canvas.addEventListener("pointermove", onMove);
+    canvas.addEventListener("pointerup", onUp);
+    canvas.addEventListener("pointercancel", onUp);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onHide);
+    raf = requestAnimationFrame(step);
+    return () => {
+      cancelAnimationFrame(raf);
+      timers.forEach(clearTimeout);
+      watcher.disconnect();
+      canvas.removeEventListener("pointerdown", onDown);
+      canvas.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onHide);
+      onQuitRef.current = null;
+    };
+  }, []);
+
+  const pad = (name, icon, label, grow = 1) => (
+    <button
+      onPointerDown={(e) => {
+        e.preventDefault();
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch (err) {}
+        api.current.press(name);
+      }}
+      onPointerUp={() => api.current.release(name)}
+      onPointerCancel={() => api.current.release(name)}
+      onLostPointerCapture={() => api.current.release(name)}
+      onContextMenu={(e) => e.preventDefault()}
+      aria-label={label}
+      className="press rounded-2xl font-bold text-2xl select-none"
+      style={{ flex: grow, height: 60, background: name === "turn" ? "#D4A537" : "#FAF3E4", color: "#22282A", touchAction: "none", WebkitTouchCallout: "none" }}
+    >
+      {icon}
+    </button>
+  );
+
+  return (
+    <div className="flex flex-col flex-1 min-h-0 w-full max-w-lg mx-auto px-3">
+      <div className="flex items-center gap-2 my-2 rounded-2xl px-3 py-1" style={{ background: "#FAF3E4", color: "#22282A" }}>
+        <span className="text-3xl bob">{avatarFor(player).emoji}</span>
+        <div className="flex-1 min-w-0">
+          <div className="font-display text-xl" style={{ lineHeight: 1.1 }} data-score={hud.score}>
+            {hud.score}
+          </div>
+          <div className="text-xs font-bold truncate" style={{ color: hud.score > record && record > 0 ? "#22795F" : "#5a5348" }}>
+            {record > 0 ? (hud.score > record ? "Record battu !" : `Record ${record}`) : "Premier essai"}
+          </div>
+        </div>
+        <div className="text-center text-xs font-bold" style={{ color: "#5a5348" }}>
+          <div key={hud.level} className="font-display text-xl pop-in" style={{ lineHeight: 1.1, color: "#22282A" }}>
+            {hud.level}
+          </div>
+          niveau
+        </div>
+        <div className="flex flex-col items-center rounded-xl" style={{ background: "#17262F" }} aria-label="Pièce suivante">
+          <canvas ref={nextRef} style={{ width: 48, height: 48 }} />
+        </div>
+        <button onClick={() => api.current.toggle()} className="press w-10 h-10 rounded-full text-lg" style={{ background: "#EFE7D4" }} aria-label={paused ? "Reprendre" : "Pause"}>
+          {paused ? "▶️" : "⏸️"}
+        </button>
+      </div>
+
+      <div ref={holderRef} className="flex-1 min-h-0 flex items-center justify-center relative">
+        <canvas ref={canvasRef} className="rounded-xl" style={{ touchAction: "none", boxShadow: "0 0 0 4px #FAF3E4, 0 10px 26px rgba(0,0,0,.35)" }} />
+        {paused && (
+          <div className="absolute inset-0 flex items-center justify-center" style={{ background: "rgba(8,12,10,.55)" }}>
+            <div className="pop-in rounded-3xl px-6 py-5 text-center shadow-2xl" style={{ background: "#FAF3E4", maxWidth: 300 }}>
+              <div className="font-display text-2xl mb-3" style={{ color: "#22282A" }}>
+                Pause
+              </div>
+              <button onClick={() => api.current.setPause(false)} className="press w-full px-8 py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#22795F" }}>
+                Reprendre
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="flex gap-2 pt-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
+        {pad("left", "←", "Gauche")}
+        {pad("right", "→", "Droite")}
+        {pad("turn", "↻", "Tourner", 1.3)}
+        {pad("down", "↓", "Descendre")}
+        {pad("drop", "⤓", "Lâcher")}
+      </div>
+    </div>
+  );
+}
+
+function RecordBoard({ records, highlight }) {
+  const ranked = ARCADE_PLAYERS.filter((p) => records[p.id] > 0).sort((a, b) => records[b.id] - records[a.id]);
+  if (!ranked.length) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      {ranked.map((p, i) => (
+        <div key={p.id} className="flex items-center gap-2 rounded-xl px-3 py-1" style={{ background: p.id === highlight ? "#F0D58F" : "#EFE7D4", color: "#22282A" }}>
+          <span className="w-6 text-left">{["🥇", "🥈", "🥉"][i] || i + 1}</span>
+          <span className="text-xl">{avatarFor(p).emoji}</span>
+          <span className="flex-1 text-left font-bold truncate">{p.name}</span>
+          <span className="font-display">{records[p.id]}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function BlocsScreen({ theme, records, onRecord, onBack }) {
+  const [player, setPlayer] = useState(null);
+  const [round, setRound] = useState(0);
+  const [result, setResult] = useState(null);
+  const startRecord = useRef(0);
+  const quitRef = useRef(null);
+
+  function play(p) {
+    startRecord.current = records[p.id] || 0;
+    setPlayer(p);
+    setResult(null);
+    setRound((r) => r + 1);
+    playAnimal(p);
+    window.scrollTo(0, 0);
+  }
+  function save(r) {
+    if (r.avalanche) foundSecret("avalanche");
+    if (r.score > (records[player.id] || 0)) onRecord(player.id, r.score);
+  }
+  function end(r) {
+    const isRecord = r.score > startRecord.current;
+    save(r);
+    setResult({ ...r, isRecord });
+    if (isRecord) {
+      playFanfare();
+      rain([avatarFor(player).emoji, "🎉", "⭐"], 40);
+      fireworks(4);
+    }
+  }
+  function leave() {
+    // Quitter en pleine partie garde quand même un éventuel record.
+    const r = quitRef.current && quitRef.current();
+    if (r) save(r);
+    onBack();
+  }
+
+  if (player) {
+    return (
+      <div className="flex flex-col" style={{ height: "100dvh" }}>
+        <TopBar theme={theme} onBack={leave} backLabel="Accueil" title="Blocs en folie" icon="🧱" sticky />
+        <BlocsGame key={round} player={player} record={startRecord.current} onEnd={end} onQuitRef={quitRef} />
+        {result && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center px-5" style={{ background: "rgba(8,12,10,0.65)" }}>
+            <div className="pop-in rounded-3xl px-5 py-6 text-center shadow-2xl w-full overflow-y-auto" style={{ background: "#FAF3E4", maxWidth: 380, maxHeight: "92vh" }}>
+              <div className={`text-6xl ${result.isRecord ? "dancer" : "bob"}`}>{avatarFor(player).emoji}</div>
+              <div className="font-display text-2xl" style={{ color: "#22282A" }}>
+                {result.isRecord ? "Nouveau record !" : pick(["Patatras !", "Tout s'est écroulé !", "Oh non, c'est plein !"])}
+              </div>
+              <div className="font-display text-5xl" style={{ color: "#7A5C12" }}>
+                <AnimatedNumber value={result.score} />
+              </div>
+              <p className="text-sm font-bold mb-4" style={{ color: "#5a5348" }}>
+                {result.lines} ligne{result.lines > 1 ? "s" : ""} · niveau {result.level}
+              </p>
+              <RecordBoard records={records} highlight={player.id} />
+              <button onClick={() => play(player)} className="press shine relative overflow-hidden w-full mt-5 py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#22795F" }}>
+                Rejouer
+              </button>
+              <div className="flex gap-2 mt-2">
+                <button
+                  onClick={() => {
+                    setPlayer(null);
+                    setResult(null);
+                  }}
+                  className="press flex-1 py-3 rounded-2xl font-bold"
+                  style={{ background: "#EFE7D4", color: "#5a5348" }}
+                >
+                  Changer de joueur
+                </button>
+                <button onClick={onBack} className="press flex-1 py-3 rounded-2xl font-bold" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+                  Accueil
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-2xl mx-auto px-5 py-10">
+      <TopBar theme={theme} onBack={onBack} backLabel="Retour" />
+      <div className="text-center mb-6 anim-in">
+        <div className="text-6xl mb-1">
+          <span className="inline-block wiggle">🧱</span>
+        </div>
+        <h2 className="font-display text-3xl" style={{ color: theme.onBg }}>
+          Blocs en folie
+        </h2>
+        <p className="mt-1" style={{ color: theme.onBgSoft }}>
+          Remplis des lignes entières pour les faire éclater.
+        </p>
+      </div>
+      <div className="rounded-2xl p-5 anim-in" style={{ background: "#FAF3E4" }}>
+        <div className="font-display text-lg mb-3" style={{ color: "#22282A" }}>
+          Qui joue ?
+        </div>
+        <div className="grid grid-cols-3 gap-3">
+          {ARCADE_PLAYERS.map((p) => (
+            <button key={p.id} onClick={() => play(p)} className="press flex flex-col items-center gap-1 px-2 py-3 rounded-2xl" style={{ background: avatarFor(p).color, color: "white" }}>
+              <span className="text-4xl bob">{avatarFor(p).emoji}</span>
+              <span className="text-sm font-bold px-2 rounded-full" style={{ background: "rgba(0,0,0,.45)" }}>
+                {p.name}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {Object.values(records).some((v) => v > 0) && (
+        <div className="rounded-2xl p-5 anim-in mt-4" style={{ background: "#FAF3E4" }}>
+          <div className="font-display text-lg mb-3" style={{ color: "#22282A" }}>
+            🏆 Records de la famille
+          </div>
+          <RecordBoard records={records} />
+        </div>
+      )}
+      <div className="rounded-2xl p-5 anim-in mt-4 text-sm" style={{ background: "#FAF3E4", color: "#22282A" }}>
+        <div className="font-display text-lg mb-2">Comment jouer</div>
+        <p className="mb-1">Utilise les boutons, ou joue directement sur le plateau :</p>
+        <ul className="flex flex-col gap-1 font-bold">
+          <li>👆 Touche pour tourner la pièce</li>
+          <li>↔️ Glisse pour la déplacer</li>
+          <li>⬇️ Lance le doigt vers le bas pour la lâcher</li>
+          <li>💣 La bombe fait exploser les blocs autour d'elle</li>
+        </ul>
+      </div>
     </div>
   );
 }
