@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { doc, onSnapshot, setDoc } from "firebase/firestore";
 import { db, SHARED_DOC_PATH } from "./firebase";
 
@@ -19,7 +19,7 @@ const GAMES = [
   { id: "millebornes", name: "Mille Bornes", accent: "#C4432D", accentDark: "#8C2F1F", icon: "🏁", tagline: "Premier arrivé à 1000 bornes" },
   { id: "molkky", name: "Molkky", accent: "#8B5E34", accentDark: "#5C3B1E", icon: "🪵", tagline: "Premier pile à 50 points" },
   { id: "petanque", name: "Pétanque", accent: "#9C8A6B", accentDark: "#6B5B3E", icon: "⚫", tagline: "Premier à 13 points" },
-  { id: "uno", name: "Uno", accent: "#E63946", accentDark: "#9C1C2B", icon: "🔄", tagline: "Premier à 500 points" },
+  { id: "uno", name: "Uno", accent: "#E63946", accentDark: "#9C1C2B", icon: "🔄", tagline: "À toi de choisir le score à atteindre" },
 ];
 
 const YAMS_CATEGORIES = [
@@ -83,8 +83,9 @@ const ROUND_CONFIG = {
     compare: "higher",
     target: 500,
     unit: "pts",
-    targetHint: "Premier à 500 points gagne. À chaque manche, le gagnant marque les points des cartes restantes dans la main des autres (chiffres = valeur faciale, +2/Passe-tour/Inverse = 20, Joker/+4 = 50).",
-    endWhen: (totals) => Object.values(totals).some((v) => v >= 500),
+    presets: [100, 200, 300, 500],
+    targetHint: "À chaque manche, le gagnant marque les points des cartes restantes dans la main des autres (chiffres = valeur faciale, +2/Passe-tour/Inverse = 20, Joker/+4 = 50).",
+    endWhen: (totals, target) => Object.values(totals).some((v) => v >= target),
   },
 };
 
@@ -125,7 +126,32 @@ function avatarFor(player) {
     const f = FAMILY.find((x) => x.key === player.familyKey);
     if (f) return f;
   }
+  const mystery = mysteryGuest(player.name);
+  if (mystery) return { name: player.name, ...mystery };
   return { name: player.name, emoji: "🎉", color: "#8A8A8A" };
+}
+
+// Prénoms d'invités qui débloquent un avatar caché.
+const MYSTERY_GUESTS = {
+  "pere noel": { emoji: "🎅", color: "#C4432D" },
+  "mere noel": { emoji: "🤶", color: "#C4432D" },
+  pirate: { emoji: "🏴‍☠️", color: "#3B4248" },
+  licorne: { emoji: "🦄", color: "#B57BD0" },
+  dragon: { emoji: "🐉", color: "#3F8F4F" },
+  robot: { emoji: "🤖", color: "#6A7F8C" },
+  fantome: { emoji: "👻", color: "#7B7F9E" },
+  sorciere: { emoji: "🧙‍♀️", color: "#6B4A9C" },
+  dinosaure: { emoji: "🦖", color: "#4C8A3F" },
+  ninja: { emoji: "🥷", color: "#33383D" },
+  sirene: { emoji: "🧜‍♀️", color: "#2B8C9C" },
+  vampire: { emoji: "🧛", color: "#7A2036" },
+  papi: { emoji: "👴", color: "#7C8A5C" },
+  papy: { emoji: "👴", color: "#7C8A5C" },
+  mamie: { emoji: "👵", color: "#A8688A" },
+};
+function mysteryGuest(name) {
+  const key = String(name || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+  return Object.prototype.hasOwnProperty.call(MYSTERY_GUESTS, key) ? MYSTERY_GUESTS[key] : null;
 }
 
 function pickWinnerIds(totals, compare) {
@@ -168,11 +194,448 @@ const playPop = () => beep(660, 0.08, "triangle", 0.06);
 const playRoll = () => [0, 0.07, 0.14].forEach((d, i) => beep(280 + i * 50, 0.06, "square", 0.05, d));
 const playFanfare = () => [523, 659, 784, 1046].forEach((f, i) => beep(f, 0.18, "triangle", 0.07, i * 0.12));
 const playTurn = () => beep(880, 0.1, "sine", 0.05);
+const playTada = () => [659, 880, 1175].forEach((f, i) => beep(f, 0.13, "triangle", 0.06, i * 0.07));
+const playSecret = () => [784, 988, 1175, 1568, 1976].forEach((f, i) => beep(f, 0.14, "sine", 0.06, i * 0.08));
 
 function vibrate(pattern = 12) {
   try {
     if (navigator.vibrate) navigator.vibrate(pattern);
   } catch (e) {}
+}
+
+/* ---------- Moteur d'effets : particules, annonces, secousses ---------- */
+
+const REDUCED_MOTION = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)").matches : false;
+const pick = (list) => list[Math.floor(Math.random() * list.length)];
+
+const fx = { parts: [], wake: null };
+function addParts(list) {
+  if (REDUCED_MOTION) return;
+  fx.parts.push(...list);
+  if (fx.parts.length > 260) fx.parts.splice(0, fx.parts.length - 260);
+  if (fx.wake) fx.wake();
+}
+
+// Explosion d'emojis à partir d'un point de l'écran.
+function burst(x, y, emojis, count = 14, power = 8) {
+  addParts(
+    Array.from({ length: count }, () => {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = power * (0.4 + Math.random() * 0.8);
+      return { emoji: pick(emojis), x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 4, g: 0.32, rot: 0, vrot: (Math.random() - 0.5) * 0.3, size: 16 + Math.random() * 16, life: 70 };
+    })
+  );
+}
+function burstFrom(el, emojis, count, power) {
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  burst(r.left + r.width / 2, r.top + r.height / 2, emojis, count, power);
+}
+// Pluie (up = false) ou envolée (up = true) d'emojis sur tout l'écran.
+function rain(emojis, count = 40, up = false) {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  addParts(
+    Array.from({ length: count }, () => ({
+      emoji: pick(emojis),
+      x: Math.random() * w,
+      y: up ? h + 20 + Math.random() * h * 0.6 : -20 - Math.random() * h * 0.6,
+      vx: (Math.random() - 0.5) * 2,
+      vy: (up ? -1 : 1) * (3.5 + Math.random() * 3.5),
+      g: 0,
+      rot: 0,
+      vrot: up ? 0 : (Math.random() - 0.5) * 0.12,
+      sway: Math.random() * 6,
+      size: 22 + Math.random() * 18,
+      life: 330,
+    }))
+  );
+}
+function fireworks(count = 5) {
+  for (let i = 0; i < count; i++) {
+    setTimeout(() => {
+      burst(window.innerWidth * (0.15 + Math.random() * 0.7), window.innerHeight * (0.12 + Math.random() * 0.4), ["✨", "⭐", "🌟", "💥"], 16, 9);
+      beep(180 + Math.random() * 120, 0.18, "sawtooth", 0.03);
+    }, i * 320);
+  }
+}
+function shake() {
+  if (REDUCED_MOTION) return;
+  const el = document.getElementById("app-stage");
+  if (!el) return;
+  el.classList.remove("shake");
+  void el.offsetWidth;
+  el.classList.add("shake");
+  setTimeout(() => el.classList.remove("shake"), 520);
+}
+
+const emojiSprites = new Map();
+function emojiSprite(emoji) {
+  if (!emojiSprites.has(emoji)) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 96;
+    const ctx = c.getContext("2d");
+    ctx.font = "72px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(emoji, 48, 52);
+    emojiSprites.set(emoji, c);
+  }
+  return emojiSprites.get(emoji);
+}
+
+function FxLayer() {
+  const ref = useRef(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas.getContext("2d");
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    let raf = null;
+    function resize() {
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+    }
+    function tick() {
+      const h = window.innerHeight;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, window.innerWidth, h);
+      fx.parts = fx.parts.filter((p) => p.life > 0 && p.y < h * 1.7 && p.y > -h);
+      fx.parts.forEach((p) => {
+        p.vy += p.g;
+        p.x += p.vx + (p.sway ? Math.sin(p.life / 14 + p.sway) * 1.3 : 0);
+        p.y += p.vy;
+        p.rot += p.vrot;
+        p.life -= 1;
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, p.life / 22);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.drawImage(emojiSprite(p.emoji), -p.size * 0.66, -p.size * 0.66, p.size * 1.33, p.size * 1.33);
+        ctx.restore();
+      });
+      raf = fx.parts.length ? requestAnimationFrame(tick) : null;
+    }
+    fx.wake = () => {
+      if (!raf) raf = requestAnimationFrame(tick);
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    return () => {
+      fx.wake = null;
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("resize", resize);
+    };
+  }, []);
+  return <canvas ref={ref} className="fixed inset-0 pointer-events-none" style={{ zIndex: 60, width: "100%", height: "100%" }} />;
+}
+
+/* ---------- Grandes annonces façon bande dessinée ---------- */
+
+let pushAnnounce = null;
+function announce(title, sub, emoji = "✨", color = "#D4A537") {
+  if (pushAnnounce) pushAnnounce({ id: uid(), title, sub, emoji, color });
+}
+function Announcer() {
+  const [queue, setQueue] = useState([]);
+  useEffect(() => {
+    pushAnnounce = (a) => setQueue((q) => [...q, a].slice(0, 3));
+    return () => {
+      pushAnnounce = null;
+    };
+  }, []);
+  const current = queue[0];
+  useEffect(() => {
+    if (!current) return undefined;
+    const timer = setTimeout(() => setQueue((q) => q.slice(1)), 2300);
+    return () => clearTimeout(timer);
+  }, [current && current.id]);
+  if (!current) return null;
+  return (
+    <div className="fixed left-0 right-0 flex justify-center px-6 pointer-events-none" style={{ top: "47%", zIndex: 70 }} role="status">
+      <div key={current.id} className="announce text-center rounded-3xl px-6 py-4 shadow-2xl" style={{ background: current.color, border: "4px solid white", maxWidth: 340 }}>
+        <div className="text-5xl mb-1 wiggle">{current.emoji}</div>
+        <div className="font-display text-2xl text-white" style={{ lineHeight: 1.1 }}>
+          {current.title}
+        </div>
+        {current.sub && <div className="text-sm font-bold text-white mt-1">{current.sub}</div>}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Secrets à découvrir (easter eggs), mémorisés sur chaque téléphone ---------- */
+
+const SECRETS = [
+  { id: "disco", icon: "🪩", name: "Soirée disco", hint: "Le trophée de l'accueil adore qu'on le chatouille." },
+  { id: "critter", icon: "🐾", name: "Chasseur de bestioles", hint: "Une petite bête traverse parfois l'accueil. Sois rapide !" },
+  { id: "animal", icon: "🦁", name: "Animal déchaîné", hint: "En pleine partie, tapote très vite un avatar." },
+  { id: "lamp", icon: "💡", name: "Ampoule grillée", hint: "Jour, nuit, jour, nuit, jour, nuit..." },
+  { id: "guest", icon: "🦄", name: "Invité mystère", hint: "Certains invités ont un avatar caché. Essaie un pirate ou une licorne." },
+  { id: "shake", icon: "🌪️", name: "Dés secoués", hint: "Pourquoi appuyer sur le bouton quand on peut secouer le téléphone ?" },
+  { id: "yams", icon: "🎲", name: "Cinq sur cinq", hint: "Les cinq dés ont décidé de se ressembler." },
+  { id: "answer", icon: "🌌", name: "La grande réponse", hint: "Un score répond à la question sur la vie, l'univers et le reste." },
+  { id: "sixseven", icon: "🤲", name: "Six Seven", hint: "Le score que tous les enfants crient en agitant les mains." },
+  { id: "triple", icon: "🎰", name: "Triplé", hint: "Un score à trois chiffres, tous les mêmes." },
+  { id: "fanny", icon: "🙈", name: "Fanny", hint: "À la pétanque, perdre 13 à 0 porte un prénom." },
+  { id: "splash", icon: "💦", name: "Plouf", hint: "Au Molkky, vouloir trop en faire se paie cher." },
+];
+function readFound() {
+  try {
+    return JSON.parse(localStorage.getItem("secrets") || "[]");
+  } catch (e) {
+    return [];
+  }
+}
+function foundSecret(id) {
+  const found = readFound();
+  if (found.includes(id)) return;
+  const next = [...found, id];
+  try {
+    localStorage.setItem("secrets", JSON.stringify(next));
+  } catch (e) {}
+  window.dispatchEvent(new Event("secret-found"));
+  const s = SECRETS.find((x) => x.id === id);
+  setTimeout(() => {
+    playSecret();
+    announce("Secret trouvé !", `${s.name} (${next.length}/${SECRETS.length})`, s.icon, "#7A4FC0");
+    rain(["🥚", "✨", s.icon], 26);
+    if (next.length === SECRETS.length) {
+      announce("Tous les secrets !", "Tu es une légende de la famille", "👑", "#D4A537");
+      fireworks(9);
+    }
+  }, 900);
+}
+function useFoundSecrets() {
+  const [found, setFound] = useState(readFound);
+  useEffect(() => {
+    const update = () => setFound(readFound());
+    window.addEventListener("secret-found", update);
+    return () => window.removeEventListener("secret-found", update);
+  }, []);
+  return found;
+}
+
+// Compte les tapotements rapides sur un même élément.
+const tapLog = {};
+function quickTaps(key, needed, delay = 700) {
+  const now = Date.now();
+  const last = tapLog[key];
+  const n = last && now - last.at < delay ? last.n + 1 : 1;
+  tapLog[key] = { n: n >= needed ? 0 : n, at: now };
+  return n >= needed;
+}
+
+const ANIMALS = {
+  papa: { cry: "Grrr !", party: () => rain(["🦁", "👑", "🍖"], 34), shake: true, notes: [[120, 0.5, "sawtooth"], [90, 0.6, "sawtooth"]] },
+  maman: { cry: "Flap flap !", party: () => rain(["🦋", "🌸", "🌷"], 40, true), notes: [[880, 0.12, "sine"], [1046, 0.12, "sine"], [1318, 0.2, "sine"]] },
+  ezrah: { cry: "Rooar !", party: () => rain(["🐯", "⚡", "🔥"], 38), shake: true, notes: [[180, 0.3, "sawtooth"], [130, 0.5, "sawtooth"]] },
+  miro: { cry: "Miam, eucalyptus !", party: () => rain(["🐨", "🌿", "💤"], 34), notes: [[392, 0.25, "sine"], [330, 0.35, "sine"]] },
+  olive: { cry: "Boing !", party: () => rain(["🐰", "🥕", "🌼"], 40, true), notes: [[523, 0.09, "triangle"], [784, 0.09, "triangle"], [1046, 0.12, "triangle"]] },
+};
+function animalOf(player) {
+  return ANIMALS[player.familyKey] || { cry: "Youpi !", party: () => rain([avatarFor(player).emoji, "🎉", "🎈"], 36), notes: [[660, 0.1, "triangle"], [880, 0.15, "triangle"]] };
+}
+function playAnimal(player) {
+  animalOf(player).notes.forEach(([f, d, type], i) => beep(f, d, type, 0.06, i * 0.11));
+}
+function tapAvatar(player, el) {
+  burstFrom(el, [avatarFor(player).emoji], 3, 5);
+  if (!quickTaps(`avatar-${player.id}`, 3)) return;
+  const animal = animalOf(player);
+  animal.party();
+  playAnimal(player);
+  if (animal.shake) shake();
+  vibrate([30, 40, 30, 40, 80]);
+  announce(animal.cry, `${player.name} se déchaîne`, avatarFor(player).emoji, avatarFor(player).color);
+  foundSecret("animal");
+}
+
+// Scores qui déclenchent une surprise. Renvoie true si une surprise a eu lieu.
+function numberEgg(player, value) {
+  if (value === 42) {
+    announce("42 !", "La réponse à la grande question", "🌌", "#3B3F8F");
+    rain(["🪐", "⭐", "🐬"], 30);
+    foundSecret("answer");
+    return true;
+  }
+  if (value === 67) {
+    announce("Six Seven !", `${player.name} l'a fait`, "🤲", "#E0752E");
+    rain(["6️⃣", "7️⃣"], 36);
+    shake();
+    foundSecret("sixseven");
+    return true;
+  }
+  if (value >= 111 && value <= 999 && value % 111 === 0) {
+    announce(`${value} !`, `Triplé pour ${player.name}`, "🎰", "#C4432D");
+    rain(["🍒", "🍋", "💎"], 34);
+    foundSecret("triple");
+    return true;
+  }
+  return false;
+}
+
+/* ---------- Ambiance selon la saison ---------- */
+
+function currentSeason(now = new Date()) {
+  const m = now.getMonth() + 1;
+  const d = now.getDate();
+  if ((m === 12 && d === 31) || (m === 1 && d === 1)) return { key: "nouvelan", deco: "🎆", flakes: ["✨", "🎊"], message: "Bonne année !" };
+  if (m === 12 || (m === 1 && d <= 6)) return { key: "noel", deco: "🎄", flakes: ["❄️"] };
+  if ((m === 10 && d >= 24) || (m === 11 && d <= 2)) return { key: "halloween", deco: "🎃", flakes: ["🦇", "👻"] };
+  if (m === 3 && d >= 20) return { key: "printemps", deco: "🌷", flakes: ["🌸"] };
+  if (m === 4) return { key: "paques", deco: "🐣", flakes: ["🌸", "🥚"] };
+  if (m === 7 || m === 8) return { key: "ete", deco: "🌞", flakes: [] };
+  if (m === 9 || m === 10 || m === 11) return { key: "automne", deco: "🍂", flakes: ["🍁", "🍂"] };
+  return null;
+}
+function SeasonLayer({ season }) {
+  const flakes = useMemo(
+    () =>
+      season && season.flakes.length && !REDUCED_MOTION
+        ? Array.from({ length: 16 }, (_, i) => ({ emoji: season.flakes[i % season.flakes.length], left: Math.random() * 100, size: 10 + Math.random() * 14, dur: 9 + Math.random() * 10, delay: -Math.random() * 18 }))
+        : [],
+    [season && season.key]
+  );
+  return (
+    <div className="fixed inset-0 overflow-hidden pointer-events-none" style={{ zIndex: -1 }} aria-hidden="true">
+      {flakes.map((f, i) => (
+        <span key={i} className="flake" style={{ left: `${f.left}%`, fontSize: f.size, animationDuration: `${f.dur}s`, animationDelay: `${f.delay}s` }}>
+          {f.emoji}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/* ---------- Mode disco ---------- */
+
+function DiscoLayer({ onEnd }) {
+  useEffect(() => {
+    const tune = [392, 392, 523, 392, 587, 523, 392, 392, 523, 392, 659, 587];
+    for (let bar = 0; bar < 3; bar++) tune.forEach((f, i) => beep(f, 0.13, "square", 0.025, bar * 2.6 + i * 0.21));
+    for (let i = 0; i < 18; i++) beep(80, 0.12, "sine", 0.12, i * 0.42);
+    const timer = setTimeout(onEnd, 8000);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div className="fixed inset-0 overflow-hidden pointer-events-none" style={{ zIndex: 40 }} aria-hidden="true">
+      <div className="disco-lights" />
+      <div className="disco-ball">🪩</div>
+      <div className="absolute left-0 right-0 flex justify-around" style={{ bottom: 24 }}>
+        {FAMILY.map((m, i) => (
+          <span key={m.key} className="text-5xl dancer" style={{ animationDelay: `${i * 0.1}s` }}>
+            {m.emoji}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Petite bête qui traverse l'accueil ---------- */
+
+const CRITTERS = ["🦔", "🐿️", "🐌", "🦆", "🐢", "🦊", "🐞"];
+function Critter() {
+  const [critter, setCritter] = useState(null);
+  useEffect(() => {
+    if (REDUCED_MOTION) return undefined;
+    let timer = setTimeout(function appear() {
+      setCritter({ id: uid(), emoji: pick(CRITTERS), dur: 7 + Math.random() * 5 });
+      timer = setTimeout(appear, 20000 + Math.random() * 15000);
+    }, 6000);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!critter) return null;
+  function grab(e) {
+    let n = 1;
+    try {
+      n = Number(localStorage.getItem("critters") || 0) + 1;
+      localStorage.setItem("critters", String(n));
+    } catch (err) {}
+    burstFrom(e.currentTarget, [critter.emoji, "⭐", "💨"], 16, 8);
+    playTada();
+    vibrate(20);
+    announce("Attrapé !", n > 1 ? `${n} bestioles au compteur` : "Ta première bestiole", critter.emoji, "#2E9E7E");
+    foundSecret("critter");
+    setCritter(null);
+  }
+  return (
+    <button key={critter.id} onClick={grab} onAnimationEnd={(e) => e.target === e.currentTarget && setCritter(null)} className="critter" style={{ animationDuration: `${critter.dur}s` }} aria-label="Attraper la petite bête">
+      <span className="hop inline-block">{critter.emoji}</span>
+    </button>
+  );
+}
+
+/* ---------- Carnet des secrets ---------- */
+
+function SecretsBook({ onClose }) {
+  const found = useFoundSecrets();
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-5" style={{ background: "rgba(8,12,10,0.65)" }} onClick={onClose}>
+      <div className="pop-in rounded-3xl px-5 py-6 shadow-2xl w-full overflow-y-auto" style={{ background: "#FAF3E4", maxWidth: 420, maxHeight: "86vh" }} onClick={(e) => e.stopPropagation()}>
+        <div className="font-display text-2xl text-center" style={{ color: "#22282A" }}>
+          🥚 Carnet des secrets
+        </div>
+        <div className="text-sm text-center mb-4" style={{ color: "#5a5348" }}>
+          {found.length} sur {SECRETS.length} trouvés. Les indices t'aideront pour le reste.
+        </div>
+        <div className="flex flex-col gap-2 mb-5">
+          {SECRETS.map((s) => {
+            const ok = found.includes(s.id);
+            return (
+              <div key={s.id} className="flex items-center gap-3 rounded-2xl px-3 py-2" style={{ background: ok ? "#7A4FC0" : "#EFE7D4" }}>
+                <span className={`text-2xl ${ok ? "wiggle" : ""}`}>{ok ? s.icon : "❔"}</span>
+                <div className="text-left">
+                  <div className="font-bold text-sm" style={{ color: ok ? "white" : "#22282A" }}>
+                    {ok ? s.name : "???"}
+                  </div>
+                  <div className="text-xs" style={{ color: ok ? "rgba(255,255,255,.85)" : "#5a5348" }}>
+                    {s.hint}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <button onClick={onClose} className="press w-full py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#2E9E7E" }}>
+          Fermer
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Écran « Partez ! » au lancement d'une partie ---------- */
+
+function StartSplash({ splash, onDone }) {
+  const [go, setGo] = useState(false);
+  useEffect(() => {
+    playTurn();
+    const t1 = setTimeout(() => {
+      setGo(true);
+      playTada();
+      vibrate([20, 30, 40]);
+      burst(window.innerWidth / 2, window.innerHeight / 2, [splash.icon, "⭐", "✨"], 26, 12);
+    }, 750);
+    const t2 = setTimeout(onDone, 1900);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, []);
+  return (
+    <div onClick={onDone} className="fixed inset-0 flex flex-col items-center justify-center text-center px-6 splash" style={{ zIndex: 55, background: splash.color }}>
+      <div className={`text-8xl mb-4 ${go ? "splash-go" : "wiggle"}`}>{splash.icon}</div>
+      <div key={String(go)} className="font-display text-5xl text-white pop-in">
+        {go ? "Partez !" : "Prêts ?"}
+      </div>
+      {splash.starter && (
+        <div className="text-white font-bold text-lg mt-3">
+          {avatarFor(splash.starter).emoji} {splash.starter.name} commence
+        </div>
+      )}
+    </div>
+  );
 }
 
 /* ---------- Chiffre animé (compte à rebours/en avant fluide) ---------- */
@@ -203,8 +666,10 @@ function useCountUp(value, duration = 500) {
 
 const sharedDocRef = doc(db, ...SHARED_DOC_PATH);
 
+// Firestore refuse tout champ « undefined » et bloque alors l'enregistrement :
+// l'aller-retour JSON les retire avant l'envoi.
 function saveShared(partial) {
-  setDoc(sharedDocRef, partial, { merge: true }).catch((e) => console.error("Erreur Firebase", e));
+  setDoc(sharedDocRef, JSON.parse(JSON.stringify(partial)), { merge: true }).catch((e) => console.error("Erreur Firebase", e));
 }
 
 /* ---------- Composant principal ---------- */
@@ -220,6 +685,14 @@ export default function App() {
   const [theme, setTheme] = useState(() => THEMES[localStorage.getItem("theme-pref") || "night"]);
   const [celebration, setCelebration] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
+  const [waiting, setWaiting] = useState(false);
+  const [disco, setDisco] = useState(false);
+  const [splash, setSplash] = useState(null);
+  const season = useMemo(() => currentSeason(), []);
+
+  useEffect(() => {
+    if (ready && season && season.key === "nouvelan") fireworks(6);
+  }, [ready]);
 
   const MAX_ACTIVE_GAMES = 3;
 
@@ -227,6 +700,11 @@ export default function App() {
     const unsub = onSnapshot(
       sharedDocRef,
       (snap) => {
+        if (snap.metadata && snap.metadata.fromCache && !snap.exists()) {
+          // Hors connexion et rien en mémoire : on attend, pour ne pas écraser les parties déjà en ligne.
+          setWaiting(true);
+          return;
+        }
         const data = snap.data() || {};
         if (data.activeGames) {
           // Nouveau format : plusieurs parties en cours.
@@ -266,6 +744,12 @@ export default function App() {
     setTheme(next);
     localStorage.setItem("theme-pref", next.key);
     vibrate(8);
+    if (quickTaps("lamp", 6, 900)) {
+      announce("Pouf !", "Bravo, tu as grillé l'ampoule", "💡", "#5B5F66");
+      burst(window.innerWidth - 40, 40, ["💡", "💥", "✨"], 18, 9);
+      beep(90, 0.4, "sawtooth", 0.06);
+      foundSecret("lamp");
+    }
   }
 
   function startSetup(gameId) {
@@ -274,7 +758,7 @@ export default function App() {
     setView("setup");
   }
 
-  function beginGame(players, startingPlayerId) {
+  function beginGame(players, startingPlayerId, target) {
     const gameDef = GAMES.find((g) => g.id === pendingGameId);
     const startIdx = Math.max(0, players.findIndex((p) => p.id === startingPlayerId));
     const data = pendingGameId === "yams" ? { scores: {}, currentTurn: startIdx } : { rounds: [] };
@@ -283,13 +767,17 @@ export default function App() {
       gameId: pendingGameId,
       gameName: gameDef.name,
       players,
-      startingPlayerId: startingPlayerId || undefined,
+      ...(startingPlayerId ? { startingPlayerId } : {}),
+      ...(target ? { target } : {}),
       data,
       startedAt: new Date().toISOString(),
     };
     persistActiveGames([...activeGames, game]);
     setOpenGameId(game.id);
     setView("game");
+    setSplash({ icon: gameDef.icon, color: gameDef.accentDark, starter: players.find((p) => p.id === startingPlayerId) });
+    window.scrollTo(0, 0);
+    if (players.some((p) => !p.familyKey && mysteryGuest(p.name))) foundSecret("guest");
   }
 
   function resumeActive(id) {
@@ -304,7 +792,7 @@ export default function App() {
   function requestAbandon(g) {
     setConfirmDialog({
       title: "Abandonner cette partie ?",
-      message: `${g.gameName} — ${g.players.map((p) => p.name).join(", ")}. Cette partie sera définitivement perdue.`,
+      message: `${g.gameName} : ${g.players.map((p) => p.name).join(", ")}. Cette partie sera définitivement perdue.`,
       confirmLabel: "Abandonner",
       danger: true,
       onConfirm: () => abandonActive(g.id),
@@ -329,7 +817,11 @@ export default function App() {
     persistHistory([entry, ...history]);
     persistActiveGames(activeGames.filter((g) => g.id !== finishedGame.id));
     const winners = finishedGame.players.filter((p) => winnerIds.includes(p.id));
-    setCelebration({ winners, winnerText, finalScores, winnerIds });
+    setCelebration({ winners, winnerText, finalScores, winnerIds, players: finishedGame.players, lowerWins: ROUND_CONFIG[finishedGame.gameId]?.compare === "lower" });
+    if (finishedGame.gameId === "petanque" && finalScores.some((s) => s.score >= 13) && finalScores.some((s) => s.score === 0)) {
+      announce("FANNY !", "13 à 0, quelle leçon", "🙈", "#B0568A");
+      foundSecret("fanny");
+    }
   }
 
   function closeCelebration() {
@@ -357,22 +849,109 @@ export default function App() {
       .font-display { font-family: 'Baloo 2', cursive; }
       .font-body { font-family: 'Nunito', sans-serif; }
       body { margin: 0; }
-      @keyframes floatIn { from { opacity:0; transform: translateY(10px);} to {opacity:1; transform: translateY(0);} }
-      .anim-in { animation: floatIn .35s ease-out both; }
-      .press { transition: transform .12s ease; }
-      .press:active { transform: scale(0.94); }
-      @keyframes floatSlow { 0%,100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-16px) rotate(6deg); } }
-      .float-bg { animation: floatSlow 7s ease-in-out infinite; }
-      @keyframes popIn { from { opacity:0; transform: scale(.85); } to { opacity:1; transform: scale(1); } }
-      .pop-in { animation: popIn .3s cubic-bezier(.34,1.56,.64,1) both; }
-      @keyframes pulseWarn { 0%,100% { opacity:1; } 50% { opacity:.55; } }
-      .pulse-warn { animation: pulseWarn 1.1s ease-in-out infinite; }
-      @keyframes glowRing { 0%,100% { box-shadow: 0 0 0 0 rgba(212,165,55,0.55); } 50% { box-shadow: 0 0 0 8px rgba(212,165,55,0); } }
+      @keyframes floatIn { from { opacity:0; transform: translateY(14px);} to {opacity:1; transform: none;} }
+      .anim-in { animation: floatIn .4s cubic-bezier(.2,.9,.3,1.2) backwards; }
+      @keyframes viewIn { from { opacity:0; transform: translateY(26px) scale(.96);} to {opacity:1; transform: none;} }
+      .view-in { animation: viewIn .38s cubic-bezier(.2,.9,.3,1.15) backwards; }
+      .press { transition: transform .15s cubic-bezier(.34,1.56,.64,1); }
+      .press:active { transform: scale(0.92); }
+      @keyframes popIn { 0% { opacity:0; transform: scale(.6); } 60% { opacity:1; transform: scale(1.07); } 100% { transform: none; } }
+      .pop-in { animation: popIn .38s ease-out backwards; }
+      @keyframes glowRing { 0%,100% { box-shadow: 0 0 0 0 rgba(212,165,55,0.7); } 50% { box-shadow: 0 0 0 9px rgba(212,165,55,0); } }
       .glow-ring { animation: glowRing 1.8s ease-in-out infinite; }
       input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
       input[type=number] { -moz-appearance: textfield; }
-      @keyframes diceShake { 0%,100% { transform: rotate(0deg) scale(1); } 25% { transform: rotate(-8deg) scale(1.05); } 75% { transform: rotate(8deg) scale(1.05); } }
-      .dice-rolling { animation: diceShake .26s ease-in-out; }
+      html, body { overflow-x: clip; }
+
+      @keyframes titleWave { 0%,12%,100% { transform: none; } 6% { transform: translateY(-10px) rotate(-5deg); } }
+      .title-letter { display:inline-block; animation: titleWave 5s ease-in-out infinite; }
+      @keyframes trophyMove { 0%,70%,100% { transform: rotate(0); } 75% { transform: rotate(-14deg) scale(1.1); } 80% { transform: rotate(12deg) scale(1.12); } 85% { transform: rotate(-8deg) scale(1.08); } 90% { transform: rotate(5deg); } }
+      .trophy { animation: trophyMove 4s ease-in-out infinite; }
+      @keyframes dropIn { 0% { opacity:0; transform: translateY(-70px) rotate(calc(var(--r) * 5)); } 60% { opacity:1; transform: translateY(8px) rotate(calc(var(--r) * -1)); } 100% { transform: rotate(var(--r)); } }
+      .drop-in { animation: dropIn .6s ease-out backwards; }
+      @keyframes shineMove { 0%,72% { transform: translateX(-160%) skewX(-20deg); } 100% { transform: translateX(420%) skewX(-20deg); } }
+      .shine::after { content:""; position:absolute; top:0; bottom:0; left:0; width:30%; background: linear-gradient(90deg, transparent, rgba(255,255,255,.35), transparent); animation: shineMove 5s ease-in-out infinite; pointer-events:none; }
+      @keyframes icRoll { 0%,60%,100% { transform: none; } 80% { transform: translateY(-12px) rotate(200deg); } 92% { transform: rotate(360deg); } 99.9% { transform: rotate(360deg); } }
+      .ic-roll { animation: icRoll 4s ease-in-out infinite; }
+      @keyframes icFlip { 0%,60% { transform: rotateY(0); } 85%,100% { transform: rotateY(360deg); } }
+      .ic-flip { animation: icFlip 4s ease-in-out infinite; }
+      @keyframes icSway { 0%,100% { transform: rotate(-9deg); } 50% { transform: rotate(9deg); } }
+      .ic-sway { animation: icSway 2.4s ease-in-out infinite; }
+      @keyframes icDrive { 0%,55% { transform: none; } 70% { transform: translateX(-10px) skewX(8deg); } 85% { transform: translateX(150px) skewX(-14deg); } 85.1% { transform: translateX(-70px); } 100% { transform: none; } }
+      .ic-drive { animation: icDrive 5s ease-in-out infinite; }
+      @keyframes icTopple { 0%,55%,100% { transform: none; } 65% { transform: rotate(-12deg); } 78%,88% { transform: rotate(82deg) translateX(6px); } }
+      .ic-topple { animation: icTopple 5s ease-in-out infinite; transform-origin: 80% 90%; }
+      @keyframes icBowl { 0%,50%,100% { transform: none; } 62% { transform: translate(24px,-20px) rotate(90deg); } 75% { transform: translate(56px,0) rotate(200deg); } 88% { transform: translate(30px,0) rotate(90deg); } }
+      .ic-bowl { animation: icBowl 4.6s ease-in-out infinite; }
+      @keyframes icSpin { 0%,55% { transform: none; } 75% { transform: rotate(-380deg) scale(1.15); } 85%,100% { transform: rotate(-360deg); } }
+      .ic-spin { animation: icSpin 4s ease-in-out infinite; }
+
+      @keyframes bob { 0%,100% { transform: none; } 50% { transform: translateY(-5px) rotate(4deg); } }
+      .bob { display:inline-block; animation: bob 1.7s ease-in-out infinite; }
+      @keyframes wiggle { 0%,100% { transform: rotate(-8deg); } 50% { transform: rotate(8deg) scale(1.08); } }
+      .wiggle { animation: wiggle .5s ease-in-out infinite; }
+      @keyframes hop { 0%,100% { transform: none; } 50% { transform: translateY(-12px); } }
+      .hop { animation: hop .45s ease-in-out infinite; }
+      @keyframes rumble { 0%,100% { transform: none; } 25% { transform: translate(1px,-2px) rotate(-1.5deg); } 75% { transform: translate(-1px,1px) rotate(1.5deg); } }
+      .rumble { animation: rumble .28s linear infinite; }
+      @keyframes puff { from { opacity:.9; transform: none; } to { opacity:0; transform: translateX(-14px) scale(1.4); } }
+      .puff { animation: puff .8s ease-out infinite; }
+      @keyframes flame { 0%,100% { transform: scale(1) rotate(-5deg); } 50% { transform: scale(1.25,1.4) rotate(5deg); } }
+      .flame { display:inline-block; animation: flame .4s ease-in-out infinite; }
+      @keyframes crownDrop { 0% { opacity:0; transform: translate(-50%,-40px) rotate(-40deg); } 60% { opacity:1; transform: translate(-50%,3px) rotate(12deg); } 100% { transform: translate(-50%,0) rotate(8deg); } }
+      .crown { position:absolute; left:50%; top:-17px; transform: translate(-50%,0) rotate(8deg); animation: crownDrop .6s ease-out backwards; }
+      @keyframes floatUp { 0% { opacity:0; transform: translate(-50%,16px) scale(.6); } 20% { opacity:1; transform: translate(-50%,-6px) scale(1.25); } 70% { opacity:1; transform: translate(-50%,-22px); } 100% { opacity:0; transform: translate(-50%,-44px); } }
+      .float-up { position:absolute; left:50%; top:-10px; animation: floatUp 1.6s ease-out both; pointer-events:none; white-space:nowrap; }
+      @keyframes speech { 0% { opacity:0; transform: translate(-50%,8px) scale(.4); } 15%,75% { opacity:1; transform: translate(-50%,0); } 100% { opacity:0; transform: translate(-50%,-8px); } }
+      .speech { position:absolute; left:50%; bottom:100%; animation: speech 1.5s ease-out both; pointer-events:none; white-space:nowrap; z-index:5; }
+      @keyframes jump { 0%,100% { transform: none; } 30% { transform: translateY(-16px) scale(1.12,.95) rotate(-6deg); } 60% { transform: translateY(0) scale(1.1,.86); } 80% { transform: translateY(-5px); } }
+      .jump { animation: jump .5s ease-out; }
+      @keyframes cardLand { from { opacity:0; transform: translateY(-60px) rotate(25deg); } }
+      .card-land { animation: cardLand .4s ease-in backwards; }
+
+      @keyframes shakeStage { 0%,100% { left:0; top:0; } 15% { left:-9px; top:4px; } 30% { left:8px; top:-5px; } 45% { left:-7px; top:-3px; } 60% { left:6px; top:4px; } 80% { left:-3px; top:-2px; } }
+      .shake { position:relative; animation: shakeStage .5s linear; }
+      @keyframes announceIn { 0% { opacity:0; transform: scale(.2) rotate(-14deg); } 14% { opacity:1; transform: scale(1.14) rotate(4deg); } 22%,86% { opacity:1; transform: rotate(-2deg); } 100% { opacity:0; transform: translateY(-50px) scale(.8); } }
+      .announce { animation: announceIn 2.3s ease-out both; }
+      @keyframes splashIn { from { clip-path: circle(0% at 50% 60%); } to { clip-path: circle(120% at 50% 60%); } }
+      .splash { animation: splashIn .38s ease-out; }
+      @keyframes splashGo { 0% { transform: scale(.7) rotate(-20deg); } 45% { transform: scale(1.5) rotate(12deg); } 100% { transform: none; } }
+      .splash-go { animation: splashGo .5s ease-out; }
+
+      @keyframes dieIdle { from { transform: rotateX(-20deg) rotateY(0); } to { transform: rotateX(-20deg) rotateY(360deg); } }
+      .die-idle { animation: dieIdle 7s linear infinite; }
+      @keyframes dieThrow { 0%,100% { transform: none; } 30% { transform: translateY(-34px) scale(1.12); } 62% { transform: translateY(6px); } 80% { transform: translateY(-9px); } }
+      .die-throw { animation: dieThrow .9s ease-in-out; }
+
+      @keyframes bulb { 0%,49% { fill:#FFF3C4; } 50%,100% { fill:#A8743A; } }
+      .bulb { animation: bulb 1s linear infinite; }
+      .bulb-fast { animation-duration: .5s; }
+      @keyframes gallop { 0%,100% { transform: rotate(-9deg); } 50% { transform: translateY(-9px) rotate(11deg); } }
+      .gallop { animation: gallop .26s ease-in-out infinite; }
+      @keyframes tumble { to { transform: rotate(720deg); } }
+      .tumble { animation: tumble 1s ease-out; }
+
+      @keyframes podium { from { height:0; } }
+      .podium-rise { animation: podium .55s cubic-bezier(.2,.9,.3,1.2) backwards; }
+      @keyframes dancer { 0%,100% { transform: rotate(-12deg); } 50% { transform: translateY(-16px) rotate(12deg); } }
+      .dancer { display:inline-block; animation: dancer .42s ease-in-out infinite; }
+
+      @keyframes flakeFall { from { transform: translate(0,-8vh) rotate(0); } 50% { transform: translate(24px,50vh) rotate(160deg); } to { transform: translate(-10px,108vh) rotate(320deg); } }
+      .flake { position:absolute; top:0; opacity:.6; animation: flakeFall linear infinite; }
+      @keyframes cross { from { transform: translateX(-60px); } to { transform: translateX(calc(100vw + 20px)); } }
+      .critter { position:fixed; left:0; bottom:10px; z-index:25; font-size:38px; padding:8px; line-height:1; animation: cross linear forwards; }
+      .critter .hop { transform: scaleX(-1); animation-name: hopFlip; }
+      @keyframes hopFlip { 0%,100% { transform: scaleX(-1); } 50% { transform: scaleX(-1) translateY(-10px); } }
+
+      @keyframes discoSpin { to { transform: rotate(360deg); } }
+      .disco-lights { position:absolute; width:250vmax; height:250vmax; left:calc(50% - 125vmax); top:calc(50% - 125vmax); background: conic-gradient(#ff3d7f99,#ffc93d99,#3dffb099,#3da5ff99,#b03dff99,#ff3d7f99); mix-blend-mode: hard-light; animation: discoSpin 6s linear infinite, floatIn .6s; }
+      @keyframes ballDrop { from { transform: translate(-50%,-220px); } to { transform: translate(-50%,0); } }
+      .disco-ball { position:absolute; left:50%; top:20px; font-size:104px; line-height:1; transform: translate(-50%,0); animation: ballDrop .9s cubic-bezier(.3,1.5,.5,1) backwards; }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+        .announce { animation: none !important; }
+      }
     `}</style>
   );
 
@@ -380,7 +959,10 @@ export default function App() {
     return (
       <div style={{ background: THEMES.night.bgMain }} className="min-h-screen flex items-center justify-center font-body">
         {fontImport}
-        <div className="text-4xl animate-bounce">🎲</div>
+        <div className="text-center px-8">
+          <div className="text-6xl animate-bounce">🎲</div>
+          {waiting && <p className="text-white font-bold mt-4">Pas de connexion. Je réessaie dès qu'internet revient...</p>}
+        </div>
       </div>
     );
   }
@@ -405,20 +987,24 @@ export default function App() {
   }
 
   return (
-    <div style={{ background: theme.bgMain, transition: "background .3s ease" }} className="min-h-screen font-body relative">
+    <div style={{ background: theme.bgMain, transition: "background .3s ease", isolation: "isolate" }} className="min-h-screen font-body relative">
       {fontImport}
+      <SeasonLayer season={view === "home" || view === "setup" ? season : null} />
       <SoundToggle />
       <ThemeToggle theme={theme} onToggle={toggleTheme} />
       <div
+        id="app-stage"
         style={{
           backgroundImage: `radial-gradient(circle at 20% 20%, ${theme.bgGlow1} 0, transparent 40%), radial-gradient(circle at 80% 60%, ${theme.bgGlow2} 0, transparent 45%)`,
         }}
         className="min-h-screen"
       >
-        <div key={view} className="anim-in">
+        <div key={view} className="view-in">
           {view === "home" && (
             <Home
               theme={theme}
+              season={season}
+              onDisco={() => setDisco(true)}
               activeGames={activeGames}
               maxActiveGames={MAX_ACTIVE_GAMES}
               onPick={startSetup}
@@ -443,6 +1029,10 @@ export default function App() {
         </div>
       </div>
 
+      {splash && <StartSplash splash={splash} onDone={() => setSplash(null)} />}
+      {disco && <DiscoLayer onEnd={() => setDisco(false)} />}
+      <FxLayer />
+      <Announcer />
       {celebration && <WinCelebration celebration={celebration} onClose={closeCelebration} />}
       {confirmDialog && (
         <ConfirmDialog
@@ -503,8 +1093,8 @@ function ThemeToggle({ theme, onToggle }) {
   return (
     <button
       onClick={onToggle}
-      className="press fixed top-4 right-4 z-30 w-12 h-12 rounded-full flex items-center justify-center text-2xl shadow-xl"
-      style={{ background: theme.toggleBg, border: `2px solid ${theme.onBgFaint}` }}
+      className="press fixed right-3 z-30 w-10 h-10 rounded-full flex items-center justify-center text-xl shadow-lg"
+      style={{ top: 8, background: theme.toggleBg, border: `2px solid ${theme.onBgFaint}` }}
       title={theme.key === "night" ? "Passer en mode jour" : "Passer en mode nuit"}
     >
       {theme.icon}
@@ -524,8 +1114,8 @@ function SoundToggle() {
   return (
     <button
       onClick={toggle}
-      className="press fixed top-4 z-30 w-12 h-12 rounded-full flex items-center justify-center text-xl shadow-xl"
-      style={{ right: 68, background: "rgba(255,255,255,0.9)", border: "2px solid rgba(0,0,0,0.08)" }}
+      className="press fixed z-30 w-10 h-10 rounded-full flex items-center justify-center text-lg shadow-lg"
+      style={{ top: 8, right: 60, background: "rgba(255,255,255,0.9)", border: "2px solid rgba(0,0,0,0.08)" }}
       title={on ? "Couper le son" : "Activer le son"}
     >
       {on ? "🔊" : "🔇"}
@@ -535,89 +1125,137 @@ function SoundToggle() {
 
 /* ---------- Écran d'accueil ---------- */
 
-function Home({ theme, activeGames, maxActiveGames, onPick, onResume, onAbandon, onHistory }) {
+function BouncyTitle({ text, color }) {
+  let n = 0;
+  return (
+    <h1 className="font-display text-4xl" style={{ letterSpacing: "0.5px", color }} aria-label={text}>
+      {text.split(" ").map((word, w) => (
+        <React.Fragment key={w}>
+          <span className="inline-block whitespace-nowrap" aria-hidden="true">
+            {word.split("").map((ch, i) => (
+              <span key={i} className="title-letter" style={{ animationDelay: `${n++ * 0.07}s` }}>
+                {ch}
+              </span>
+            ))}
+          </span>{" "}
+        </React.Fragment>
+      ))}
+    </h1>
+  );
+}
+
+const ICON_MOVES = { yams: "ic-roll", skyjo: "ic-flip", skipbo: "ic-sway", millebornes: "ic-drive", molkky: "ic-topple", petanque: "ic-bowl", uno: "ic-spin" };
+
+function Home({ theme, season, activeGames, maxActiveGames, onPick, onResume, onAbandon, onHistory, onDisco }) {
   const rotations = [-3, 2, -2, 3];
   const atLimit = activeGames.length >= maxActiveGames;
-  return (
-    <div className="max-w-3xl mx-auto px-5 py-10 relative overflow-hidden">
-      <div className="absolute text-6xl opacity-10 float-bg pointer-events-none select-none" style={{ top: 10, left: -10 }}>
-        🎲
-      </div>
-      <div className="absolute text-6xl opacity-10 float-bg pointer-events-none select-none" style={{ top: 60, right: -14, animationDelay: "1.4s" }}>
-        🃏
-      </div>
-      <div className="absolute text-5xl opacity-10 float-bg pointer-events-none select-none" style={{ bottom: 40, left: 4, animationDelay: "2.8s" }}>
-        🏁
-      </div>
+  const [showSecrets, setShowSecrets] = useState(false);
+  const found = useFoundSecrets();
 
-      <div className="text-center mb-8 anim-in relative">
-        <div className="text-5xl mb-2">🏆</div>
-        <h1 className="font-display text-4xl" style={{ letterSpacing: "0.5px", color: theme.onBg }}>
-          Marque-points de la famille
-        </h1>
-        <p className="mt-2" style={{ color: theme.onBgSoft }}>
-          Choisissez un jeu pour lancer une partie
+  function pokeTrophy(e) {
+    burstFrom(e.currentTarget, ["⭐", "✨", "🏆"], 7, 7);
+    playPop();
+    vibrate(10);
+    if (quickTaps("trophy", 5)) {
+      onDisco();
+      foundSecret("disco");
+    }
+  }
+
+  return (
+    <div className="max-w-3xl mx-auto px-5 pt-16 pb-16 relative">
+      <div className="text-center mb-8 relative">
+        <button onClick={pokeTrophy} className="press text-6xl mb-1" aria-label="Trophée">
+          <span className="inline-block trophy">🏆</span>
+        </button>
+        <BouncyTitle text="Marque-points de la famille" color={theme.onBg} />
+        <p className="mt-2 font-bold" style={{ color: theme.onBgSoft }}>
+          {season ? `${season.deco} ` : ""}
+          {season && season.message ? season.message : "À quoi on joue ?"}
+          {season ? ` ${season.deco}` : ""}
         </p>
       </div>
 
       {activeGames.length > 0 && (
         <div className="flex flex-col gap-3 mb-8 relative">
-          {activeGames.map((g) => (
-            <div key={g.id} className="anim-in rounded-2xl p-5 flex items-center justify-between gap-4" style={{ background: "#FAF3E4", border: "3px dashed #96741F" }}>
-              <div>
-                <div className="font-display text-xl" style={{ color: "#22282A" }}>
-                  {g.gameName}
+          {activeGames.map((g) => {
+            const def = GAMES.find((x) => x.id === g.gameId);
+            return (
+              <div key={g.id} className="anim-in rounded-2xl p-4" style={{ background: "#FAF3E4", borderLeft: `8px solid ${def ? def.accent : "#96741F"}` }}>
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <div className="font-display text-xl" style={{ color: "#22282A" }}>
+                    {def && def.icon} {g.gameName}
+                  </div>
+                  <div className="flex">
+                    {g.players.map((p, i) => (
+                      <span key={p.id} className="text-2xl bob" style={{ animationDelay: `${i * 0.18}s` }}>
+                        {avatarFor(p).emoji}
+                      </span>
+                    ))}
+                  </div>
                 </div>
-                <div className="text-sm" style={{ color: "#5a5348" }}>
-                  {g.players.map((p) => avatarFor(p).emoji).join(" ")} — {g.players.map((p) => p.name).join(", ")}
+                <div className="flex gap-2">
+                  <button onClick={() => onResume(g.id)} className="press flex-1 px-4 py-2 rounded-xl font-bold text-white" style={{ background: "#22795F" }}>
+                    Reprendre
+                  </button>
+                  <button onClick={() => onAbandon(g)} className="press px-3 py-2 rounded-xl font-bold" style={{ color: "#8C2F1F" }}>
+                    Abandonner
+                  </button>
                 </div>
               </div>
-              <div className="flex gap-2 shrink-0">
-                <button onClick={() => onResume(g.id)} className="press px-4 py-2 rounded-xl font-bold text-white" style={{ background: "#2E9E7E" }}>
-                  Reprendre
-                </button>
-                <button onClick={() => onAbandon(g)} className="press px-3 py-2 rounded-xl font-bold" style={{ background: "transparent", color: "#8C2F1F" }}>
-                  Abandonner
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
       {atLimit && (
-        <div className="text-center text-sm mb-4 anim-in relative" style={{ color: theme.onBgFaint }}>
-          {maxActiveGames} parties en cours maximum — termine ou abandonne une partie ci-dessus pour en commencer une nouvelle.
+        <div className="text-center text-sm mb-4 anim-in relative" style={{ color: theme.onBgSoft }}>
+          {maxActiveGames} parties en cours maximum. Termine ou abandonne une partie ci-dessus pour en commencer une nouvelle.
         </div>
       )}
 
       <div className="grid grid-cols-2 gap-5 relative">
         {GAMES.map((g, i) => (
-          <button
+          <div
             key={g.id}
-            onClick={() => !atLimit && onPick(g.id)}
-            disabled={atLimit}
-            className="press anim-in text-left rounded-2xl p-5 shadow-xl transition-transform hover:scale-105 hover:rotate-0"
-            style={{
-              background: `linear-gradient(160deg, ${g.accent}, ${g.accentDark})`,
-              transform: `rotate(${rotations[i % rotations.length]}deg)`,
-              animationDelay: `${i * 60}ms`,
-              opacity: atLimit ? 0.45 : 1,
-              cursor: atLimit ? "not-allowed" : "pointer",
-            }}
+            className={`drop-in ${i === GAMES.length - 1 && GAMES.length % 2 ? "col-span-2" : ""}`}
+            style={{ "--r": `${rotations[i % rotations.length]}deg`, transform: "rotate(var(--r))", animationDelay: `${i * 70}ms` }}
           >
-            <div className="text-4xl mb-3">{g.icon}</div>
-            <div className="font-display text-2xl text-white">{g.name}</div>
-            <div className="text-white/80 text-sm mt-1">{g.tagline}</div>
-          </button>
+            <button
+              onClick={(e) => {
+                if (atLimit) return;
+                burstFrom(e.currentTarget, [g.icon, "✨"], 16, 9);
+                playPop();
+                vibrate(12);
+                onPick(g.id);
+              }}
+              disabled={atLimit}
+              className="press shine relative overflow-hidden w-full h-full text-left rounded-2xl p-5 shadow-xl"
+              style={{ background: `linear-gradient(160deg, ${g.accent}, ${g.accentDark})`, opacity: atLimit ? 0.45 : 1, cursor: atLimit ? "not-allowed" : "pointer" }}
+            >
+              <div className="text-4xl mb-3">
+                <span className={`inline-block ${ICON_MOVES[g.id] || "ic-sway"}`} style={{ animationDelay: `${i * 0.5}s` }}>
+                  {g.icon}
+                </span>
+              </div>
+              <div className="font-display text-2xl text-white">{g.name}</div>
+              <div className="text-white text-sm mt-1">{g.tagline}</div>
+            </button>
+          </div>
         ))}
       </div>
 
-      <div className="text-center mt-10 relative">
-        <button onClick={onHistory} className="press underline font-bold" style={{ color: theme.onBgSoft }}>
-          📜 Voir l'historique des parties
+      <div className="flex flex-col items-center gap-3 mt-10 relative">
+        <button onClick={onHistory} className="press px-5 py-3 rounded-2xl font-bold" style={{ background: "#FAF3E4", color: "#22282A" }}>
+          📜 Historique des parties
+        </button>
+        <button onClick={() => setShowSecrets(true)} className="press px-5 py-2 rounded-2xl font-bold text-sm" style={{ color: theme.onBgSoft }}>
+          <span className="inline-block wiggle">🥚</span> Secrets trouvés : {found.length}/{SECRETS.length}
         </button>
       </div>
+
+      <Critter />
+      {showSecrets && <SecretsBook onClose={() => setShowSecrets(false)} />}
     </div>
   );
 }
@@ -630,6 +1268,10 @@ function Setup({ theme, gameId, onCancel, onStart }) {
   const [customName, setCustomName] = useState("");
   const [startingPlayerId, setStartingPlayerId] = useState(null);
   const [showWheel, setShowWheel] = useState(false);
+  const [speech, setSpeech] = useState(null);
+  const roundCfg = ROUND_CONFIG[gameId];
+  const presets = roundCfg && roundCfg.presets;
+  const [target, setTarget] = useState(presets ? roundCfg.target : null);
   const needsStartingPlayer = START_PICKER_GAMES.includes(gameId);
   const effectiveStartingId = selected.some((p) => p.id === startingPlayerId) ? startingPlayerId : null;
 
@@ -641,6 +1283,8 @@ function Setup({ theme, gameId, onCancel, onStart }) {
       if (selected.length >= 5) return;
       setSelected([...selected, { id: uid(), name: member.name, familyKey: member.key }]);
       vibrate(8);
+      playAnimal({ familyKey: member.key });
+      setSpeech({ key: member.key, id: uid() });
     }
   }
 
@@ -650,6 +1294,14 @@ function Setup({ theme, gameId, onCancel, onStart }) {
     setSelected([...selected, { id: uid(), name }]);
     setCustomName("");
     vibrate(8);
+    const mystery = mysteryGuest(name);
+    if (mystery) {
+      announce(name, "Un invité mystère arrive !", mystery.emoji, mystery.color);
+      rain([mystery.emoji, "✨"], 26);
+      playSecret();
+    } else {
+      playTada();
+    }
   }
 
   function removeCustom(id) {
@@ -662,7 +1314,9 @@ function Setup({ theme, gameId, onCancel, onStart }) {
     <div className="max-w-2xl mx-auto px-5 py-10">
       <TopBar theme={theme} onBack={onCancel} backLabel="Retour" />
       <div className="text-center mb-6 anim-in mt-2">
-        <div className="text-4xl mb-1">{gameDef.icon}</div>
+        <div className="text-6xl mb-1">
+          <span className="inline-block wiggle">{gameDef.icon}</span>
+        </div>
         <h2 className="font-display text-3xl" style={{ color: theme.onBg }}>
           {gameDef.name}
         </h2>
@@ -682,14 +1336,19 @@ function Setup({ theme, gameId, onCancel, onStart }) {
               <button
                 key={m.key}
                 onClick={() => toggleFamily(m)}
-                className={`press flex flex-col items-center gap-1 px-3 py-2 rounded-2xl transition-transform ${active ? "glow-ring" : ""}`}
+                className={`press relative flex flex-col items-center gap-1 px-3 py-2 rounded-2xl ${active ? "glow-ring" : ""}`}
                 style={{
                   background: active ? m.color : "#EFE7D4",
                   transform: active ? "scale(1.08)" : "scale(1)",
                   boxShadow: active ? "0 4px 0 rgba(0,0,0,0.15)" : "none",
                 }}
               >
-                <span className="text-3xl">{m.emoji}</span>
+                {speech && speech.key === m.key && active && (
+                  <span key={speech.id} className="speech text-xs font-bold px-2 py-1 rounded-full text-white" style={{ background: "#22282A" }}>
+                    {ANIMALS[m.key].cry}
+                  </span>
+                )}
+                <span className={`text-3xl inline-block ${active ? "jump" : ""}`}>{m.emoji}</span>
                 <span className="text-xs font-bold" style={{ color: active ? "white" : "#5a5348" }}>
                   {m.name}
                 </span>
@@ -707,7 +1366,7 @@ function Setup({ theme, gameId, onCancel, onStart }) {
             onChange={(e) => setCustomName(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && addCustom()}
             placeholder="Prénom de l'invité"
-            className="flex-1 px-3 py-2 rounded-xl outline-none"
+            className="flex-1 min-w-0 px-3 py-2 rounded-xl outline-none"
             style={{ border: "2px solid #D8CDB2", background: "white" }}
           />
           <button onClick={addCustom} className="press px-4 py-2 rounded-xl font-bold text-white" style={{ background: "#96741F" }}>
@@ -721,7 +1380,7 @@ function Setup({ theme, gameId, onCancel, onStart }) {
               .filter((p) => !p.familyKey)
               .map((p) => (
                 <span key={p.id} className="pop-in px-3 py-1 rounded-full text-sm font-bold flex items-center gap-2" style={{ background: "#EFE7D4", color: "#5a5348" }}>
-                  🎉 {p.name}
+                  {avatarFor(p).emoji} {p.name}
                   <button onClick={() => removeCustom(p.id)} className="press text-red-700">
                     ✕
                   </button>
@@ -730,6 +1389,15 @@ function Setup({ theme, gameId, onCancel, onStart }) {
           </div>
         )}
       </div>
+
+      {presets && (
+        <div className="rounded-2xl p-5 anim-in mt-4" style={{ background: "#FAF3E4" }}>
+          <div className="font-display text-lg mb-3" style={{ color: "#22282A" }}>
+            🎯 On joue en combien ?
+          </div>
+          <TargetPicker presets={presets} value={target} onChange={setTarget} accent={gameDef.accentDark} />
+        </div>
+      )}
 
       {needsStartingPlayer && selected.length >= 2 && (
         <div className="rounded-2xl p-5 anim-in mt-4" style={{ background: "#FAF3E4" }}>
@@ -768,8 +1436,8 @@ function Setup({ theme, gameId, onCancel, onStart }) {
 
       <button
         disabled={!canStart}
-        onClick={() => onStart(selected, effectiveStartingId)}
-        className="press w-full mt-6 py-4 rounded-2xl font-display text-xl text-white transition-opacity"
+        onClick={() => onStart(selected, effectiveStartingId, target)}
+        className={`press w-full mt-6 py-4 rounded-2xl font-display text-xl text-white ${canStart ? "shine relative overflow-hidden" : ""}`}
         style={{ background: canStart ? gameDef.accent : "#5a5348", opacity: canStart ? 1 : 0.5 }}
       >
         {canStart ? `C'est parti ! (${selected.length} joueurs)` : "Choisissez 2 à 5 joueurs"}
@@ -789,109 +1457,567 @@ function Setup({ theme, gameId, onCancel, onStart }) {
   );
 }
 
-/* ---------- Roue pour tirer au sort qui commence ---------- */
+/* ---------- Tirage au sort : roue de fête foraine ou course des avatars ---------- */
 
-function WheelPicker({ players, onPick, onClose }) {
-  const [rotation, setRotation] = useState(0);
-  const [spinning, setSpinning] = useState(false);
-  const [resultId, setResultId] = useState(null);
-  const segAngle = 360 / players.length;
+// Le gagnant est toujours tiré au hasard AVANT l'animation : chacun a exactement la même chance.
+function WheelStage({ players, run, onSay, onEnd }) {
+  const repeats = players.length === 2 ? 3 : 2;
+  const slices = Array.from({ length: players.length * repeats }, (_, i) => players[i % players.length]);
+  const seg = 360 / slices.length;
+  const wheelRef = useRef(null);
+  const pointerRef = useRef(null);
+  const rot = useRef(0);
 
-  function spin() {
-    if (spinning) return;
-    setResultId(null);
-    const idx = Math.floor(Math.random() * players.length);
-    const targetCenter = idx * segAngle + segAngle / 2;
-    const spins = 5 + Math.floor(Math.random() * 2);
-    const finalRotation = rotation - (rotation % 360) + spins * 360 + (360 - targetCenter);
-    setSpinning(true);
-    playRoll();
-    vibrate([10, 20, 10, 20, 10]);
-    setRotation(finalRotation);
-    setTimeout(() => {
-      setSpinning(false);
-      setResultId(players[idx].id);
-      playFanfare();
-      vibrate([30, 50, 30]);
-    }, 3200);
+  useEffect(() => {
+    let raf;
+    let last = performance.now();
+    let kick = 0;
+    let peg = Math.floor(rot.current / seg);
+    const timers = [];
+
+    function draw() {
+      if (wheelRef.current) wheelRef.current.setAttribute("transform", `rotate(${rot.current})`);
+      kick *= 0.84;
+      if (pointerRef.current) pointerRef.current.style.transform = `translateX(-50%) rotate(${-kick}deg)`;
+    }
+    function crossPeg(strength) {
+      const now = Math.floor(rot.current / seg);
+      if (now === peg) return;
+      peg = now;
+      kick = strength;
+      beep(620 + Math.random() * 120, 0.03, "square", 0.035);
+      vibrate(4);
+    }
+
+    if (!run) {
+      const idle = (now) => {
+        rot.current += (now - last) * 0.012;
+        last = now;
+        peg = Math.floor(rot.current / seg);
+        draw();
+        raf = requestAnimationFrame(idle);
+      };
+      if (!REDUCED_MOTION) raf = requestAnimationFrame(idle);
+      return () => cancelAnimationFrame(raf);
+    }
+
+    const winIdx = players.findIndex((p) => p.id === run.winnerId);
+    const k = winIdx + players.length * Math.floor(Math.random() * repeats);
+    const trick = Math.random() < 0.6;
+    const base = 360 * (Math.ceil(rot.current / 360) + 6);
+    const settle = base - (k + 0.25 + Math.random() * 0.5) * seg;
+    const stopAt = trick ? base - (k + 1.07) * seg : settle;
+    const neighbour = slices[(k + 1) % slices.length];
+
+    function glide(from, to, ms, ease, done) {
+      const t0 = performance.now();
+      const step = (now) => {
+        const t = Math.min(1, (now - t0) / ms);
+        rot.current = from + (to - from) * ease(t);
+        crossPeg(26);
+        draw();
+        if (t < 1) raf = requestAnimationFrame(step);
+        else done();
+      };
+      raf = requestAnimationFrame(step);
+    }
+
+    onSay("Tourne, tourne, tourne...");
+    timers.push(setTimeout(() => onSay("Suspense..."), 3200));
+    glide(rot.current, stopAt, 5200, (t) => 1 - Math.pow(1 - t, 3.4), () => {
+      if (!trick) {
+        onEnd();
+        return;
+      }
+      onSay(`${avatarFor(neighbour).emoji} ${neighbour.name} ?`);
+      timers.push(
+        setTimeout(() => {
+          onSay("Oh ! Attendez...");
+          glide(stopAt, settle, 900, (t) => 1 - Math.pow(1 - t, 2) * Math.cos(t * 5), onEnd);
+        }, 900)
+      );
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      timers.forEach(clearTimeout);
+    };
+  }, [run && run.id]);
+
+  const point = (deg, r) => [r * Math.sin((deg * Math.PI) / 180), -r * Math.cos((deg * Math.PI) / 180)];
+  return (
+    <div className="relative mx-auto" style={{ width: 268, height: 268 }}>
+      <div ref={pointerRef} className="absolute z-10" style={{ left: "50%", top: -8, transform: "translateX(-50%)", transformOrigin: "50% 6px" }}>
+        <svg width="34" height="42" viewBox="0 0 34 42" aria-hidden="true">
+          <path d="M17 41 L3 13 A14 14 0 1 1 31 13 Z" fill="#C4432D" stroke="white" strokeWidth="3" />
+          <circle cx="17" cy="14" r="5" fill="white" />
+        </svg>
+      </div>
+      <svg width="268" height="268" viewBox="-134 -134 268 268" aria-hidden="true">
+        <circle r="132" fill="#7A2036" />
+        {Array.from({ length: 20 }, (_, i) => {
+          const [x, y] = point(i * 18, 124);
+          return <circle key={i} cx={x} cy={y} r="5" fill="#FFE9A8" className={`bulb ${run ? "bulb-fast" : ""}`} style={{ animationDelay: i % 2 ? "0s" : run ? "-.12s" : "-.5s" }} />;
+        })}
+        <g ref={wheelRef}>
+          {slices.map((p, i) => {
+            const [x1, y1] = point(i * seg, 114);
+            const [x2, y2] = point((i + 1) * seg, 114);
+            return (
+              <g key={i}>
+                <path d={`M0 0 L${x1} ${y1} A114 114 0 0 1 ${x2} ${y2} Z`} fill={avatarFor(p).color} stroke="#FAF3E4" strokeWidth="2.5" />
+                <text transform={`rotate(${(i + 0.5) * seg}) translate(0 -80)`} textAnchor="middle" dominantBaseline="central" fontSize={slices.length > 8 ? 30 : 38}>
+                  {avatarFor(p).emoji}
+                </text>
+              </g>
+            );
+          })}
+          {slices.map((_, i) => {
+            const [x, y] = point(i * seg, 110);
+            return <circle key={i} cx={x} cy={y} r="4" fill="white" />;
+          })}
+        </g>
+        <circle r="27" fill="#FAF3E4" stroke="#7A2036" strokeWidth="4" />
+      </svg>
+      <div className="absolute text-3xl pointer-events-none" style={{ left: "50%", top: "50%", transform: "translate(-50%,-52%)" }}>
+        <span className={`inline-block ${run ? "wiggle" : ""}`}>{run ? "😵‍💫" : "😜"}</span>
+      </div>
+    </div>
+  );
+}
+
+function RaceStage({ players, run, onSay, onEnd }) {
+  const runners = useRef({});
+  const [count, setCount] = useState(null);
+  const [slipping, setSlipping] = useState(null);
+
+  function place(id, p) {
+    const el = runners.current[id];
+    if (el) el.style.left = `calc(22px + (100% - 66px) * ${p})`;
   }
 
-  const winner = players.find((p) => p.id === resultId);
+  useEffect(() => {
+    players.forEach((p) => place(p.id, 0));
+    if (!run) return undefined;
+    let raf;
+    const timers = [];
+    const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+    const WIN_MS = 5600;
+    const others = players.filter((p) => p.id !== run.winnerId);
+    const clumsy = pick(others);
+    // Chacun court à son rythme avec des coups de mou et des accélérations : le vainqueur finit toujours premier.
+    const pace = Object.fromEntries(
+      players.map((p) => [p.id, { ms: p.id === run.winnerId ? WIN_MS : WIN_MS * (1.07 + Math.random() * 0.16), waves: 1 + Math.random() * 1.6, phase: Math.random() * 6.28, amp: 0.28 + Math.random() * 0.2 }])
+    );
+    const progress = (id, ms) => {
+      const c = pace[id];
+      const u = Math.min(1, ms / c.ms);
+      return Math.max(0, Math.min(1, u + c.amp * u * (1 - u) * Math.sin(c.waves * 6.28 * u + c.phase)));
+    };
+
+    [3, 2, 1].forEach((n, i) =>
+      later(() => {
+        setCount(n);
+        beep(440, 0.12, "sine", 0.07);
+        vibrate(10);
+      }, i * 600)
+    );
+    later(() => {
+      setCount(null);
+      beep(880, 0.3, "sine", 0.08);
+      onSay("C'est parti !");
+      const t0 = performance.now();
+      let best = {};
+      let leader = null;
+      let saidAt = 0;
+      let hoof = 0;
+      const step = (now) => {
+        const ms = now - t0;
+        players.forEach((p) => {
+          // On ne recule jamais.
+          best[p.id] = Math.max(best[p.id] || 0, progress(p.id, ms));
+          place(p.id, best[p.id]);
+        });
+        const first = players.reduce((a, b) => (best[b.id] > best[a.id] ? b : a));
+        if (ms > 900 && first.id !== leader && ms - saidAt > 850 && ms < WIN_MS - 300) {
+          leader = first.id;
+          saidAt = ms;
+          onSay(pick([`${first.name} passe devant !`, `Et voilà ${first.name} !`, `${first.name} accélère !`]));
+        }
+        if (now - hoof > 125) {
+          hoof = now;
+          beep(130 + Math.random() * 60, 0.035, "square", 0.03);
+        }
+        if (ms < WIN_MS) raf = requestAnimationFrame(step);
+        else {
+          place(run.winnerId, 1);
+          onEnd();
+        }
+      };
+      raf = requestAnimationFrame(step);
+      later(() => {
+        setSlipping(clumsy.id);
+        beep(700, 0.12, "sine", 0.05);
+        beep(350, 0.2, "sine", 0.05, 0.1);
+      }, 2300);
+      later(() => setSlipping(null), 3300);
+    }, 1800);
+    return () => {
+      cancelAnimationFrame(raf);
+      timers.forEach(clearTimeout);
+      setCount(null);
+      setSlipping(null);
+    };
+  }, [run && run.id]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: "rgba(8,12,10,0.65)" }}>
-      <div className="pop-in rounded-3xl px-6 py-7 text-center shadow-2xl w-full" style={{ background: "#FAF3E4", maxWidth: 380 }}>
-        <div className="font-display text-2xl mb-4" style={{ color: "#22282A" }}>
-          🎡 Qui commence ?
+    <div className="relative flex flex-col justify-center gap-1.5" style={{ minHeight: 268 }}>
+      {players.map((p, i) => (
+        <div key={p.id} className="relative h-12 rounded-xl overflow-hidden" style={{ background: i % 2 ? "#5B8F4F" : "#4B7F43" }}>
+          <div className="absolute top-0 bottom-0" style={{ right: 14, width: 12, background: "repeating-conic-gradient(#fff 0 25%, #22282A 0 50%) 0 0 / 12px 12px" }} />
+          <div ref={(el) => (runners.current[p.id] = el)} className="absolute top-0 bottom-0 flex items-center" style={{ left: 22, transform: "translateX(-50%)" }}>
+            <span className={`text-3xl inline-block ${slipping === p.id ? "tumble" : run && count === null ? "gallop" : "bob"}`} style={{ animationDelay: `${i * -0.11}s` }}>
+              {avatarFor(p).emoji}
+            </span>
+            {slipping === p.id && <span className="absolute text-lg" style={{ left: -10, bottom: 0 }}>🍌</span>}
+          </div>
+        </div>
+      ))}
+      {count !== null && (
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+          <span key={count} className="pop-in font-display text-white rounded-full flex items-center justify-center" style={{ width: 96, height: 96, fontSize: 60, background: "#C4432D", border: "5px solid white" }}>
+            {count}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const DRAW_MODES = [
+  { id: "wheel", label: "🎡 La roue", action: "Tourner la roue", intro: "Prêts à tourner ?" },
+  { id: "race", label: "🏃 La course", action: "Lancer la course", intro: "À vos marques..." },
+];
+
+function WheelPicker({ players, onPick, onClose }) {
+  const [mode, setMode] = useState(() => pick(DRAW_MODES));
+  const [run, setRun] = useState(null);
+  const [winner, setWinner] = useState(null);
+  const [message, setMessage] = useState(null);
+  const running = run && !winner;
+
+  function start() {
+    if (running) return;
+    const chosen = pick(players);
+    setWinner(null);
+    if (REDUCED_MOTION) {
+      setWinner(chosen);
+      return;
+    }
+    vibrate([10, 20, 10]);
+    setRun({ id: uid(), winnerId: chosen.id });
+  }
+  function finish() {
+    const w = players.find((p) => p.id === run.winnerId);
+    setWinner(w);
+    playFanfare();
+    vibrate([40, 50, 40, 50, 120]);
+    burst(window.innerWidth / 2, window.innerHeight * 0.38, [avatarFor(w).emoji, "🎉", "⭐"], 28, 12);
+    rain([avatarFor(w).emoji, "🎊"], 26);
+    setTimeout(() => playAnimal(w), 650);
+  }
+  function changeMode(m) {
+    if (running || m.id === mode.id) return;
+    setMode(m);
+    setRun(null);
+    setWinner(null);
+    setMessage(null);
+    playPop();
+  }
+
+  const Stage = mode.id === "wheel" ? WheelStage : RaceStage;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4" style={{ background: "rgba(8,12,10,0.7)" }}>
+      <div className="pop-in rounded-3xl px-4 py-5 text-center shadow-2xl w-full overflow-y-auto" style={{ background: "#FAF3E4", maxWidth: 390, maxHeight: "96vh" }}>
+        <div className="flex gap-2 mb-4 p-1 rounded-2xl" style={{ background: "#EFE7D4" }}>
+          {DRAW_MODES.map((m) => (
+            <button
+              key={m.id}
+              onClick={() => changeMode(m)}
+              disabled={running}
+              className="press flex-1 py-2 rounded-xl font-bold text-sm"
+              style={{ background: m.id === mode.id ? "#7A2036" : "transparent", color: m.id === mode.id ? "white" : "#5a5348", opacity: running && m.id !== mode.id ? 0.4 : 1 }}
+            >
+              {m.label}
+            </button>
+          ))}
         </div>
 
-        <div className="relative mx-auto mb-6" style={{ width: 240, height: 240 }}>
-          <div className="absolute left-1/2 z-10" style={{ top: -6, transform: "translateX(-50%)" }}>
-            <div style={{ width: 0, height: 0, borderLeft: "10px solid transparent", borderRight: "10px solid transparent", borderTop: "18px solid #22282A" }} />
-          </div>
-          <div
-            className="rounded-full relative"
-            style={{
-              width: 240,
-              height: 240,
-              background: `conic-gradient(${players.map((p, i) => `${avatarFor(p).color} ${i * segAngle}deg ${(i + 1) * segAngle}deg`).join(", ")})`,
-              transform: `rotate(${rotation}deg)`,
-              transition: spinning ? "transform 3.2s cubic-bezier(.12,.65,.1,1)" : "none",
-              border: "5px solid #FAF3E4",
-              boxShadow: "0 4px 18px rgba(0,0,0,0.35)",
-            }}
-          >
-            {players.map((p, i) => {
-              const angle = i * segAngle + segAngle / 2;
-              const rad = (angle * Math.PI) / 180;
-              const r = 85;
-              const x = 120 + r * Math.sin(rad);
-              const y = 120 - r * Math.cos(rad);
-              return (
-                <div key={p.id} className="absolute text-2xl" style={{ left: x, top: y, transform: "translate(-50%,-50%)" }}>
-                  {avatarFor(p).emoji}
-                </div>
-              );
-            })}
-          </div>
-          <div
-            className="absolute rounded-full"
-            style={{ width: 24, height: 24, left: "50%", top: "50%", transform: "translate(-50%,-50%)", background: "#FAF3E4", border: "3px solid #22282A" }}
-          />
+        <Stage key={mode.id} players={players} run={run} onSay={setMessage} onEnd={finish} />
+
+        <div className="flex flex-col items-center justify-center my-3" style={{ minHeight: 64 }} role="status">
+          {winner ? (
+            <div className="pop-in flex items-center gap-3">
+              <span className="text-5xl dancer">{avatarFor(winner).emoji}</span>
+              <span className="font-display text-2xl text-left" style={{ color: "#22282A", lineHeight: 1.1 }}>
+                {winner.name}
+                <br />
+                commence !
+              </span>
+            </div>
+          ) : (
+            <div key={message || "intro"} className="pop-in font-display text-xl" style={{ color: "#22282A" }}>
+              {(running && message) || mode.intro}
+            </div>
+          )}
         </div>
 
         {winner ? (
-          <div className="pop-in mb-5">
-            <div className="text-sm mb-1" style={{ color: "#5a5348" }}>
-              C'est parti pour
-            </div>
-            <div className="font-display text-2xl" style={{ color: "#22282A" }}>
-              {avatarFor(winner).emoji} {winner.name}
-            </div>
-          </div>
+          <button onClick={() => onPick(winner.id)} className="press shine relative overflow-hidden w-full py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#22795F" }}>
+            C'est bon pour {winner.name}
+          </button>
         ) : (
-          <div className="text-sm mb-5" style={{ color: "#5a5348" }}>
-            {spinning ? "La roue tourne…" : "Touche pour lancer la roue"}
-          </div>
+          <button onClick={start} disabled={running} className="press w-full py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#7A2036", opacity: running ? 0.45 : 1 }}>
+            {mode.action}
+          </button>
         )}
+        <button onClick={onClose} className="press w-full pt-3 pb-1 font-bold text-sm" style={{ color: "#5a5348" }}>
+          Annuler
+        </button>
+      </div>
+    </div>
+  );
+}
 
-        <div className="flex flex-col gap-2">
-          {!winner ? (
-            <button onClick={spin} disabled={spinning} className="press w-full py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#96741F", opacity: spinning ? 0.6 : 1 }}>
-              Tourner la roue
-            </button>
-          ) : (
-            <button onClick={() => onPick(winner.id)} className="press w-full py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#2E9E7E" }}>
-              Valider {winner.name}
-            </button>
-          )}
-          <button onClick={onClose} className="press w-full py-3 rounded-2xl font-bold" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+/* ---------- Score objectif réglable (Uno) ---------- */
+
+function TargetPicker({ presets, value, onChange, accent }) {
+  const [custom, setCustom] = useState(presets.includes(value) ? "" : String(value));
+  function type(raw) {
+    const text = raw.replace(/\D/g, "").slice(0, 4);
+    setCustom(text);
+    if (Number(text) > 0) onChange(Number(text));
+  }
+  return (
+    <div className="flex flex-wrap gap-2 justify-center">
+      {presets.map((n) => {
+        const active = value === n && custom === "";
+        return (
+          <button
+            key={n}
+            onClick={() => {
+              setCustom("");
+              onChange(n);
+              playPop();
+              vibrate(8);
+            }}
+            className="press px-4 py-2 rounded-2xl font-display text-lg"
+            style={{ background: active ? accent : "#EFE7D4", color: active ? "white" : "#5a5348" }}
+          >
+            {n}
+          </button>
+        );
+      })}
+      <input
+        inputMode="numeric"
+        value={custom}
+        onChange={(e) => type(e.target.value)}
+        placeholder="Autre"
+        aria-label="Autre score objectif"
+        className="px-3 py-2 rounded-2xl font-display text-lg text-center outline-none"
+        style={{ width: 92, background: "white", border: `2px solid ${custom !== "" ? accent : "#D8CDB2"}`, color: "#22282A" }}
+      />
+    </div>
+  );
+}
+
+function TargetDialog({ presets, current, players, totals, accent, onApply, onClose }) {
+  const [value, setValue] = useState(current);
+  const top = Math.max(...players.map((p) => totals[p.id]));
+  const reached = players.filter((p) => totals[p.id] === top && top >= value);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-5" style={{ background: "rgba(8,12,10,0.65)" }} onClick={onClose}>
+      <div className="pop-in rounded-3xl px-5 py-6 text-center shadow-2xl w-full" style={{ background: "#FAF3E4", maxWidth: 380 }} onClick={(e) => e.stopPropagation()}>
+        <div className="text-5xl mb-1">
+          <span className="inline-block wiggle">🎯</span>
+        </div>
+        <div className="font-display text-2xl mb-4" style={{ color: "#22282A" }}>
+          On joue en combien ?
+        </div>
+        <TargetPicker presets={presets} value={value} onChange={setValue} accent={accent} />
+        <p className="text-sm font-bold my-4" style={{ color: reached.length ? "#8C2F1F" : "#5a5348", minHeight: 40 }}>
+          {reached.length ? `${reached.map((p) => p.name).join(" et ")} a déjà ${top} points : la partie se terminera tout de suite.` : `Le premier à ${value} points gagne.`}
+        </p>
+        <div className="flex gap-3">
+          <button onClick={onClose} className="press flex-1 py-3 rounded-2xl font-bold" style={{ background: "#EFE7D4", color: "#5a5348" }}>
             Annuler
+          </button>
+          <button onClick={() => onApply(value)} className="press flex-1 py-3 rounded-2xl font-display text-white" style={{ background: reached.length ? "#C4432D" : "#22795F" }}>
+            {reached.length ? "Terminer" : "Valider"}
           </button>
         </div>
       </div>
     </div>
   );
+}
+
+/* ---------- Changer l'ordre des joueurs en cours de partie ---------- */
+
+const ORDER_ROW = 62;
+function OrderDialog({ players, currentId, onApply, onClose }) {
+  const [order, setOrder] = useState(() => players.map((p) => p.id));
+  const [drag, setDrag] = useState(null);
+  const [mixing, setMixing] = useState(false);
+  const mixTimer = useRef(null);
+  useEffect(() => () => clearInterval(mixTimer.current), []);
+  const changed = order.some((id, i) => id !== players[i].id);
+
+  function moveTo(id, index) {
+    const to = Math.max(0, Math.min(order.length - 1, index));
+    if (order.indexOf(id) === to) return;
+    const next = order.filter((x) => x !== id);
+    next.splice(to, 0, id);
+    setOrder(next);
+    beep(520 + to * 70, 0.05, "triangle", 0.05);
+    vibrate(8);
+  }
+  function grab(e, id) {
+    if (mixing || drag) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag({ id, pointer: e.pointerId, startY: e.clientY, top: order.indexOf(id) * ORDER_ROW, dy: 0 });
+  }
+  function slide(e) {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    const max = (order.length - 1) * ORDER_ROW;
+    const top = Math.max(-14, Math.min(max + 14, drag.top + e.clientY - drag.startY));
+    setDrag({ ...drag, dy: top - drag.top });
+    moveTo(drag.id, Math.round(top / ORDER_ROW));
+  }
+  function drop(e) {
+    if (drag && e.pointerId === drag.pointer) setDrag(null);
+  }
+  function mix() {
+    if (mixing) return;
+    const shuffled = () => {
+      const list = players.map((p) => p.id);
+      for (let i = list.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [list[i], list[j]] = [list[j], list[i]];
+      }
+      return list;
+    };
+    if (REDUCED_MOTION) {
+      setOrder(shuffled());
+      return;
+    }
+    let left = 6;
+    setMixing(true);
+    mixTimer.current = setInterval(() => {
+      setOrder(shuffled());
+      beep(320 + left * 60, 0.05, "square", 0.04);
+      vibrate(6);
+      left -= 1;
+      if (left === 0) {
+        clearInterval(mixTimer.current);
+        setMixing(false);
+        playTada();
+      }
+    }, 190);
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-5" style={{ background: "rgba(8,12,10,0.65)" }} onClick={onClose}>
+      <div className="pop-in rounded-3xl px-5 py-6 text-center shadow-2xl w-full overflow-y-auto" style={{ background: "#FAF3E4", maxWidth: 380, maxHeight: "94vh" }} onClick={(e) => e.stopPropagation()}>
+        <div className="font-display text-2xl" style={{ color: "#22282A" }}>
+          Ordre des joueurs
+        </div>
+        <p className="text-sm mb-4" style={{ color: "#5a5348" }}>
+          Fais glisser les joueurs ou utilise les flèches. Les scores ne bougent pas.
+        </p>
+
+        <div className="relative mb-3" style={{ height: order.length * ORDER_ROW - 8 }}>
+          {players.map((p) => {
+            const a = avatarFor(p);
+            const index = order.indexOf(p.id);
+            const held = drag && drag.id === p.id;
+            const arrow = "press w-10 h-10 rounded-full font-bold text-lg";
+            return (
+              <div
+                key={p.id}
+                data-player={p.name}
+                data-index={index}
+                onPointerDown={(e) => grab(e, p.id)}
+                onPointerMove={slide}
+                onPointerUp={drop}
+                onPointerCancel={drop}
+                className="absolute left-0 right-0 flex items-center gap-2 rounded-2xl pl-3 pr-2 select-none"
+                style={{
+                  height: ORDER_ROW - 8,
+                  top: held ? drag.top + drag.dy : index * ORDER_ROW,
+                  transition: held ? "none" : "top .25s cubic-bezier(.3,1.3,.5,1)",
+                  transform: held ? "scale(1.04) rotate(-1.5deg)" : "none",
+                  boxShadow: held ? "0 10px 22px rgba(0,0,0,.35)" : "none",
+                  zIndex: held ? 5 : 1,
+                  background: "#EFE7D4",
+                  borderLeft: `8px solid ${a.color}`,
+                  touchAction: "none",
+                  cursor: held ? "grabbing" : "grab",
+                }}
+              >
+                <span className="font-display text-lg" style={{ color: "#5a5348", width: 16 }}>
+                  {index + 1}
+                </span>
+                <span className={`text-3xl inline-block ${held ? "wiggle" : ""}`}>{a.emoji}</span>
+                <span className="flex-1 min-w-0 text-left">
+                  <span className="block font-bold truncate" style={{ color: "#22282A" }}>
+                    {p.name}
+                  </span>
+                  {p.id === currentId && (
+                    <span className="block text-xs font-bold" style={{ color: "#7A5C12" }}>
+                      C'est son tour
+                    </span>
+                  )}
+                </span>
+                <button onPointerDown={(e) => e.stopPropagation()} onClick={() => moveTo(p.id, index - 1)} disabled={index === 0 || mixing} className={arrow} style={{ background: "white", color: "#22282A", opacity: index === 0 ? 0.35 : 1 }} aria-label={`Monter ${p.name}`}>
+                  ↑
+                </button>
+                <button onPointerDown={(e) => e.stopPropagation()} onClick={() => moveTo(p.id, index + 1)} disabled={index === order.length - 1 || mixing} className={arrow} style={{ background: "white", color: "#22282A", opacity: index === order.length - 1 ? 0.35 : 1 }} aria-label={`Descendre ${p.name}`}>
+                  ↓
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        <button onClick={mix} disabled={mixing} className="press w-full py-2 mb-4 rounded-2xl font-bold" style={{ color: "#7A2036" }}>
+          🎲 Mélanger au hasard
+        </button>
+        <div className="flex gap-3">
+          <button onClick={onClose} className="press flex-1 py-3 rounded-2xl font-bold" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+            Annuler
+          </button>
+          <button onClick={() => (changed ? onApply(order) : onClose())} disabled={mixing} className="press flex-1 py-3 rounded-2xl font-display text-white" style={{ background: "#22795F" }}>
+            Valider
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Applique le nouvel ordre à la partie telle qu'elle est maintenant (les scores sont rangés par joueur, pas par position).
+function reorderGame(game, order) {
+  const players = order.map((id) => game.players.find((p) => p.id === id)).filter(Boolean);
+  if (players.length !== game.players.length) return game;
+  const next = { ...game, players };
+  if (game.gameId === "yams") {
+    const current = game.players[game.data.currentTurn ?? 0] || game.players[0];
+    next.data = { ...game.data, currentTurn: players.findIndex((p) => p.id === current.id) };
+  }
+  return next;
+}
+function announceOrder(game) {
+  announce("Nouvel ordre !", game.players.map((p) => avatarFor(p).emoji).join(" → "), "🔀", "#7A2036");
+  playTada();
 }
 
 /* ---------- Écran de jeu (routeur) ---------- */
@@ -927,27 +2053,35 @@ function TopBar({ theme, onBack, backLabel = "Retour", title, icon, sticky }) {
     >
       <div className={`max-w-4xl mx-auto px-4 flex items-center justify-between ${sticky ? "py-3" : "pt-6 pb-2"}`}>
         <button onClick={onBack} className="press font-bold" style={{ color: theme.onBgSoft }}>
-          ← {backLabel}
+          <span aria-hidden="true">←</span> {backLabel}
         </button>
         {title && (
-          <div className="font-display text-xl flex items-center gap-2" style={{ color: theme.onBg }}>
-            {icon && <span>{icon}</span>} {title}
+          <div className="font-display text-lg flex items-center gap-1 whitespace-nowrap" style={{ color: theme.onBg }}>
+            {icon && <span className="inline-block ic-sway">{icon}</span>} {title}
           </div>
         )}
-        <div style={{ width: 70 }} />
+        <div style={{ width: 92 }} />
       </div>
     </div>
   );
 }
 
-function PlayerChip({ theme, player }) {
+function PlayerChip({ theme, player, leader, gain, lively }) {
   const a = avatarFor(player);
   return (
-    <div className="flex flex-col items-center gap-1">
-      <div className="w-10 h-10 rounded-full flex items-center justify-center text-xl shrink-0" style={{ background: a.color, boxShadow: "0 2px 0 rgba(0,0,0,0.2)" }}>
-        {a.emoji}
+    <div className="flex flex-col items-center gap-1" onClick={(e) => tapAvatar(player, e.currentTarget)}>
+      <div className="relative">
+        <div className={`w-11 h-11 rounded-full flex items-center justify-center text-2xl shrink-0 ${lively ? "glow-ring" : ""}`} style={{ background: a.color }}>
+          <span className={leader || lively ? "bob" : ""}>{a.emoji}</span>
+        </div>
+        {leader && <span className="crown text-lg">👑</span>}
+        {gain && (
+          <span key={gain.id} className="float-up font-display text-lg px-2 rounded-full text-white" style={{ background: "#22282A" }}>
+            {gain.value > 0 ? `+${gain.value}` : gain.value}
+          </span>
+        )}
       </div>
-      <div className="text-[11px] font-bold truncate max-w-[64px] text-center" style={{ color: theme.onBgSoft }}>
+      <div className="text-xs font-bold truncate text-center" style={{ color: theme.onBgSoft, maxWidth: 64 }}>
         {player.name}
       </div>
     </div>
@@ -960,9 +2094,11 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
   const { players } = game;
   const scores = game.data.scores;
   const [showDice, setShowDice] = useState(false);
+  const [showOrder, setShowOrder] = useState(false);
   const currentTurn = game.data.currentTurn ?? 0;
   const currentPlayer = players[currentTurn] || players[0];
   const focusEmptyRef = useRef({});
+  const autoTurnAt = useRef(0);
 
   function setScore(playerId, catKey, value) {
     const next = {
@@ -984,7 +2120,32 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
     playTurn();
   }
   function nextTurn() {
+    // Si le tour vient de passer tout seul en quittant la case, on n'avance pas deux fois.
+    if (Date.now() - autoTurnAt.current < 700) return;
     setTurn((currentTurn + 1) % players.length);
+  }
+
+  // Petites réactions quand une case vient d'être remplie.
+  function reactToScore(player, catKey, value, el) {
+    const cat = YAMS_CATEGORIES.find((c) => c.key === catKey);
+    const upper = upperSum(player.id);
+    if (value === 0) {
+      announce("Barré !", "Ça ira mieux au prochain tour", "🙃", "#5B5F66");
+      beep(196, 0.25, "sawtooth", 0.04);
+      return;
+    }
+    burstFrom(el, ["⭐", avatarFor(player).emoji], 9, 6);
+    playTada();
+    if (catKey === "yams" && value >= 50) {
+      announce("YAMS !", `${player.name} est en feu`, "🤩", "#C4432D");
+      rain(["🎲", "⭐", "💰"], 46);
+      shake();
+    } else if (cat.section === "upper" && upper >= 63 && upper - value < 63) {
+      announce("Bonus !", `35 points de plus pour ${player.name}`, "🎁", "#2E9E7E");
+      rain(["🎁", "⭐"], 30);
+    } else if (!numberEgg(player, value)) {
+      numberEgg(player, total(player.id));
+    }
   }
 
   // Mémorise si la case était vide au moment où on la touche, pour ne faire
@@ -992,13 +2153,15 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
   function handleFocusCell(playerId, catKey) {
     focusEmptyRef.current[`${playerId}-${catKey}`] = (scores[playerId] || {})[catKey] === undefined;
   }
-  function handleBlurCell(playerId, catKey) {
+  function handleBlurCell(playerId, catKey, el) {
     const key = `${playerId}-${catKey}`;
     const wasEmpty = focusEmptyRef.current[key];
     const nowValue = (scores[playerId] || {})[catKey];
     delete focusEmptyRef.current[key];
+    if (wasEmpty && nowValue !== undefined) reactToScore(players.find((p) => p.id === playerId), catKey, nowValue, el);
     if (wasEmpty && nowValue !== undefined && playerId === currentPlayer.id && players.length > 1) {
-      nextTurn();
+      setTurn((currentTurn + 1) % players.length);
+      autoTurnAt.current = Date.now();
     }
   }
 
@@ -1035,7 +2198,7 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
         {players.length > 1 && (
           <div className="flex items-center justify-center gap-3 mb-4">
             <div key={currentPlayer.id} className="pop-in flex items-center gap-2 px-4 py-2 rounded-2xl shadow-lg" style={{ background: avatarFor(currentPlayer).color }}>
-              <span className="text-2xl">{avatarFor(currentPlayer).emoji}</span>
+              <span className="text-3xl bob">{avatarFor(currentPlayer).emoji}</span>
               <span className="font-display text-white text-base">Au tour de {currentPlayer.name}</span>
             </div>
             <button onClick={nextTurn} className="press px-3 py-2 rounded-xl font-bold text-sm" style={{ background: "#EFE7D4", color: "#5a5348" }}>
@@ -1045,22 +2208,27 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
         )}
 
         <div className="rounded-2xl overflow-hidden anim-in" style={{ background: "#FAF3E4", border: "3px solid #D4A537" }}>
-          <div className="grid" style={{ gridTemplateColumns: `1fr repeat(${players.length}, minmax(64px,1fr))` }}>
-            <div className="p-2" />
+          <div className="grid" style={{ gridTemplateColumns: players.length > 3 ? `80px repeat(${players.length}, minmax(0,1fr))` : `1fr repeat(${players.length}, minmax(64px,1fr))` }}>
+            <div className="flex items-center justify-center p-1">
+              <button onClick={() => setShowOrder(true)} className="press px-2 py-2 rounded-xl font-bold text-xs" style={{ background: "#EFE7D4", color: "#5a5348" }} aria-label="Changer l'ordre des joueurs">
+                <span className="block text-lg">🔀</span>
+                Ordre
+              </button>
+            </div>
             {players.map((p, i) => (
               <button
                 key={p.id}
                 onClick={() => setTurn(i)}
-                className="press p-2 flex justify-center border-b"
+                className="press min-w-0 pb-2 pt-5 flex justify-center border-b"
                 style={{ borderColor: "#E6D9B8", background: p.id === currentPlayer.id ? "rgba(212,165,55,0.24)" : "transparent" }}
               >
-                <PlayerChip theme={{ onBgSoft: "#5a5348" }} player={p} />
+                <PlayerChip theme={{ onBgSoft: "#5a5348" }} player={p} lively={p.id === currentPlayer.id} leader={total(p.id) > 0 && players.every((o) => o.id === p.id || total(o.id) < total(p.id))} />
               </button>
             ))}
 
             {YAMS_CATEGORIES.map((cat, idx) => (
               <React.Fragment key={cat.key}>
-                <div className="px-3 py-2 text-sm font-bold flex items-center gap-1" style={{ color: "#5a5348", background: idx % 2 ? "#F3ECDA" : "transparent" }}>
+                <div className={`${players.length > 3 ? "px-2 text-xs" : "px-3 text-sm"} py-2 font-bold flex flex-wrap items-center content-center gap-x-1`} style={{ color: "#5a5348", background: idx % 2 ? "#F3ECDA" : "transparent" }}>
                   {cat.label}
                   {cat.fixed && (
                     <span className="text-xs font-normal" style={{ color: "#96741F" }}>
@@ -1075,9 +2243,9 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
                       value={(scores[p.id] || {})[cat.key] ?? ""}
                       onChange={(e) => setScore(p.id, cat.key, e.target.value)}
                       onFocus={() => handleFocusCell(p.id, cat.key)}
-                      onBlur={() => handleBlurCell(p.id, cat.key)}
+                      onBlur={(e) => handleBlurCell(p.id, cat.key, e.target)}
                       onKeyDown={(e) => e.key === "Enter" && e.target.blur()}
-                      className="w-14 text-center py-2.5 outline-none bg-transparent font-bold text-base"
+                      className="w-full min-w-0 text-center py-2.5 outline-none bg-transparent font-bold text-base"
                       style={{ color: "#22282A" }}
                       placeholder={cat.fixed ? String(cat.fixed) : "–"}
                     />
@@ -1085,7 +2253,7 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
                 ))}
                 {cat.key === "six" && (
                   <>
-                    <div className="px-3 py-2 text-sm font-bold italic" style={{ color: "#96741F" }}>
+                    <div className={`${players.length > 3 ? "px-2 text-xs" : "px-3 text-sm"} py-2 font-bold italic`} style={{ color: "#96741F" }}>
                       Sous-total
                     </div>
                     {players.map((p) => (
@@ -1093,7 +2261,7 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
                         {upperSum(p.id)}
                       </div>
                     ))}
-                    <div className="px-3 py-2 text-sm italic" style={{ color: "#96741F" }}>
+                    <div className={`${players.length > 3 ? "px-2 text-xs" : "px-3 text-sm"} py-2 italic`} style={{ color: "#96741F" }}>
                       Bonus si ≥ 63
                     </div>
                     {players.map((p) => (
@@ -1138,7 +2306,20 @@ function YamsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
         </div>
       </div>
 
-      {showDice && <DiceRoller onClose={() => setShowDice(false)} />}
+      {showOrder && (
+        <OrderDialog
+          players={players}
+          currentId={currentPlayer.id}
+          onApply={(order) => {
+            const next = reorderGame(game, order);
+            setShowOrder(false);
+            onUpdate(next);
+            announceOrder(next);
+          }}
+          onClose={() => setShowOrder(false)}
+        />
+      )}
+      {showDice && <DiceRoller player={currentPlayer} onClose={() => setShowDice(false)} />}
     </div>
   );
 }
@@ -1169,7 +2350,7 @@ function SkyjoGauges({ players, totals, theme, target }) {
                 <AnimatedNumber value={raw} /> / {target}
               </span>
             </div>
-            <div className="relative h-7 rounded-full" style={{ background: "rgba(255,255,255,0.15)" }}>
+            <div className="relative h-7 rounded-full" style={{ background: theme.key === "night" ? "rgba(255,255,255,0.15)" : "rgba(27,75,58,0.15)" }}>
               <div
                 className="h-7 rounded-full"
                 style={{
@@ -1179,10 +2360,11 @@ function SkyjoGauges({ players, totals, theme, target }) {
                 }}
               />
               <div
-                className={`absolute top-1/2 text-2xl ${danger ? "pulse-warn" : ""}`}
+                className="absolute top-1/2 text-2xl whitespace-nowrap"
                 style={{ left: `${avatarPct}%`, transform: "translate(-50%, -50%)", transition: "left .6s cubic-bezier(.34,1.1,.64,1)" }}
               >
-                {a.emoji}
+                <span className={danger ? "inline-block rumble" : "bob"}>{a.emoji}</span>
+                {danger && <span className="flame">🔥</span>}
               </div>
             </div>
           </div>
@@ -1192,45 +2374,90 @@ function SkyjoGauges({ players, totals, theme, target }) {
   );
 }
 
-/* ---------- Mini plateau Mille Bornes (avatars qui avancent vers 1000) ---------- */
+/* ---------- Pistes animées : chaque jeu a son décor, les avatars avancent vers l'arrivée ---------- */
 
-function MilleBornesTrack({ players, totals, theme, target }) {
+const TRACKS = {
+  millebornes: { lane: "#33383D", mark: "rgba(255,255,255,.75)", finish: "🏁", car: true },
+  uno: { lane: "linear-gradient(90deg,#C4432D,#C08A1E,#2E8E5E,#2F62C0)", mark: "rgba(255,255,255,.55)", finish: "🎉" },
+  molkky: { lane: "#4B7F43", mark: "rgba(255,255,255,.45)", finish: "🪵" },
+  petanque: { lane: "#B8925A", mark: "rgba(255,255,255,.4)", finish: "🟡" },
+};
+
+function RaceTrack({ players, totals, theme, target, look }) {
   const maxRaw = Math.max(0, ...players.map((p) => totals[p.id] || 0));
   return (
-    <div className="mb-6 anim-in rounded-2xl p-4" style={{ background: "rgba(255,255,255,0.08)" }}>
-      <div className="flex flex-col gap-4">
-        {players.map((p) => {
+    <div className="mb-6 anim-in">
+      <div className="flex flex-col gap-2">
+        {players.map((p, i) => {
           const a = avatarFor(p);
           const raw = Math.max(0, totals[p.id] || 0);
-          const pct = Math.max(3, Math.min(97, (raw / target) * 100));
+          const pct = Math.min(1, raw / target);
           const leading = raw > 0 && raw === maxRaw;
           return (
-            <div key={p.id} className="flex items-center gap-2">
-              <span className="text-[11px] font-bold w-16 truncate" style={{ color: theme.onBgSoft }}>
-                {p.name}
+            <div key={p.id} className="relative h-12 rounded-xl overflow-hidden" style={{ background: look.lane }}>
+              <div className="absolute left-0 right-0" style={{ top: "50%", height: 3, marginTop: -1, background: `repeating-linear-gradient(90deg, ${look.mark} 0 14px, transparent 14px 28px)` }} />
+              {[0.25, 0.5, 0.75].map((m) => (
+                <span key={m} className="absolute font-bold" style={{ left: `calc(24px + (100% - 76px) * ${m})`, bottom: 1, fontSize: 9, color: "rgba(255,255,255,.85)" }}>
+                  {Math.round(target * m)}
+                </span>
+              ))}
+              <span className="absolute text-2xl" style={{ right: 6, top: 7 }}>
+                {look.finish}
               </span>
-              <div className="relative flex-1 h-8">
-                <div
-                  className="absolute left-0 right-0 rounded-full"
-                  style={{ top: "50%", height: 3, transform: "translateY(-50%)", background: "repeating-linear-gradient(90deg, rgba(255,255,255,0.4) 0 12px, transparent 12px 24px)" }}
-                />
-                <div
-                  className={`absolute top-1/2 text-2xl ${leading ? "glow-ring rounded-full" : ""}`}
-                  style={{ left: `${pct}%`, transform: "translate(-50%, -50%)", transition: "left .6s cubic-bezier(.34,1.1,.64,1)" }}
-                >
-                  {a.emoji}
+              <div className="absolute top-0 bottom-0 flex items-center" style={{ left: `calc(24px + (100% - 76px) * ${pct})`, transform: "translateX(-50%)", transition: "left 1s cubic-bezier(.3,1.35,.5,1)" }}>
+                <div className={leading ? "rumble" : "bob"} style={{ animationDelay: `${i * 0.2}s`, position: "relative" }}>
+                  {look.car ? (
+                    <>
+                      <span className="text-3xl inline-block" style={{ transform: "scaleX(-1)" }}>
+                        🏎️
+                      </span>
+                      <span className="absolute text-lg" style={{ left: 9, top: -7 }}>
+                        {a.emoji}
+                      </span>
+                      {leading && (
+                        <span className="absolute text-sm puff" style={{ left: -12, bottom: 2 }}>
+                          💨
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-3xl">{a.emoji}</span>
+                  )}
                 </div>
               </div>
-              <span className="text-[11px] font-bold w-8 text-right" style={{ color: theme.onBgFaint }}>
-                <AnimatedNumber value={raw} />
-              </span>
             </div>
           );
         })}
       </div>
-      <div className="text-center text-xs mt-2" style={{ color: theme.onBgFaint }}>
-        0 ─────────────────────── 🏁 {target}
+      <div className="text-right text-xs font-bold mt-1" style={{ color: theme.onBgSoft }}>
+        Arrivée à {target}
       </div>
+    </div>
+  );
+}
+
+/* ---------- Skip-Bo : la tour de cartes restantes grandit ---------- */
+
+function CardTowers({ players, totals, theme }) {
+  const max = Math.max(1, ...players.map((p) => totals[p.id] || 0));
+  const colors = ["#4A7FE0", "#2E9E7E", "#C4432D", "#D4A537"];
+  return (
+    <div className="flex justify-center items-end gap-4 mb-5 anim-in" style={{ height: 92 }}>
+      {players.map((p) => {
+        const raw = Math.max(0, totals[p.id] || 0);
+        const n = raw === 0 ? 0 : Math.max(1, Math.round((raw / max) * 10));
+        return (
+          <div key={p.id} className="flex flex-col items-center">
+            <span className="text-2xl bob">{avatarFor(p).emoji}</span>
+            <div className="flex flex-col-reverse">
+              {Array.from({ length: n }, (_, i) => (
+                <div key={i} className="card-land" style={{ width: 40, height: 8, marginTop: -3, borderRadius: 3, background: colors[i % 4], border: "1px solid white", transform: `rotate(${(i % 3) - 1}deg)`, animationDelay: `${i * 60}ms` }} />
+              ))}
+            </div>
+            <div style={{ width: 48, height: 3, borderRadius: 2, background: theme.onBgFaint }} />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -1243,6 +2470,54 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
   const rounds = game.data.rounds;
   const gameDef = GAMES.find((g) => g.id === game.gameId);
   const [draft, setDraft] = useState(() => Object.fromEntries(players.map((p) => [p.id, ""])));
+  const [gains, setGains] = useState(null);
+  const [showTarget, setShowTarget] = useState(false);
+  const [showOrder, setShowOrder] = useState(false);
+  // Les parties commencées avant ce réglage gardent l'objectif habituel.
+  const target = game.target || cfg.target;
+
+  function changeTarget(value) {
+    setShowTarget(false);
+    if (value === target) return;
+    onUpdate({ ...game, target: value });
+    const totals = computeTotals(rounds);
+    if (cfg.endWhen(totals, value)) {
+      finishWithTotals(totals);
+      return;
+    }
+    announce(`Objectif ${value} !`, "Les règles changent", "🎯", gameDef.accentDark);
+    playTada();
+  }
+
+  // Réactions après une manche : gains qui s'envolent, changement de leader, scores surprises.
+  function reactToRound(row, before, after) {
+    setGains({ id: uid(), row });
+    const splashed = game.gameId === "molkky" && players.find((p) => row[p.id] > 0 && before[p.id] + row[p.id] > 50);
+    if (splashed) {
+      announce("Plouf !", `${splashed.name} retombe à 25`, "💦", "#2F6FA8");
+      rain(["💦", "💧"], 36);
+      beep(300, 0.35, "sine", 0.07);
+      beep(150, 0.4, "sine", 0.07, 0.15);
+      foundSecret("splash");
+      return;
+    }
+    if (players.some((p) => row[p.id] !== 0 && (numberEgg(p, row[p.id]) || numberEgg(p, after[p.id])))) return;
+    const flaming = game.gameId === "skyjo" && players.find((p) => before[p.id] < 80 && after[p.id] >= 80);
+    if (flaming) {
+      announce("Ça chauffe !", `${flaming.name} s'approche des 100`, "🔥", "#C4432D");
+      return;
+    }
+    const oldLead = pickWinnerIds(before, cfg.compare);
+    const newLead = pickWinnerIds(after, cfg.compare);
+    if (newLead.length === 1 && oldLead[0] !== newLead[0] && rounds.length > 0) {
+      const boss = players.find((p) => p.id === newLead[0]);
+      announce(`${boss.name} prend la tête !`, null, "👑", avatarFor(boss).color);
+      playTada();
+      return;
+    }
+    const negative = game.gameId === "skyjo" && players.find((p) => row[p.id] < 0);
+    if (negative) announce("Score négatif !", `Chapeau ${negative.name}`, "🥶", "#2F6FA8");
+  }
 
   function computeTotals(rs) {
     const t = Object.fromEntries(players.map((p) => [p.id, 0]));
@@ -1271,11 +2546,11 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
     playPop();
     vibrate(12);
 
-    if (cfg.endWhen) {
-      const totals = computeTotals(newRounds);
-      if (cfg.endWhen(totals)) {
-        finishWithTotals(totals);
-      }
+    const totals = computeTotals(newRounds);
+    if (cfg.endWhen && cfg.endWhen(totals, target)) {
+      finishWithTotals(totals);
+    } else {
+      reactToRound(row, computeTotals(rounds), totals);
     }
   }
 
@@ -1300,14 +2575,14 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
       <Header theme={theme} game={game} onQuit={onQuit} />
       <div className="max-w-3xl mx-auto px-4 mt-4">
         {game.startingPlayerId && rounds.length === 0 && (
-          <div className="text-center text-xs mb-3 anim-in" style={{ color: theme.onBgFaint }}>
+          <div className="text-center text-sm font-bold mb-3 anim-in" style={{ color: theme.onBgSoft }}>
             🎬 {players.find((p) => p.id === game.startingPlayerId)?.name} commence
           </div>
         )}
-        <div className="flex justify-center gap-4 mb-5 flex-wrap anim-in">
+        <div className="flex justify-center gap-4 mb-5 pt-8 flex-wrap anim-in">
           {players.map((p) => (
             <div key={p.id} className="flex flex-col items-center gap-1">
-              <PlayerChip theme={theme} player={p} />
+              <PlayerChip theme={theme} player={p} leader={rounds.length > 0 && t[p.id] === bestVal && players.some((o) => t[o.id] !== bestVal)} gain={gains && gains.row[p.id] !== 0 && { id: gains.id, value: gains.row[p.id] }} />
               <div
                 className="font-display text-xl px-3 py-1 rounded-xl mt-1 transition-colors"
                 style={{ background: t[p.id] === bestVal ? gameDef.accent : "#FAF3E4", color: t[p.id] === bestVal ? "white" : "#22282A" }}
@@ -1318,17 +2593,28 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
           ))}
         </div>
 
-        {game.gameId === "skyjo" && <SkyjoGauges players={players} totals={t} theme={theme} target={cfg.target} />}
-        {game.gameId === "millebornes" && <MilleBornesTrack players={players} totals={t} theme={theme} target={cfg.target} />}
+        {game.gameId === "skyjo" && <SkyjoGauges players={players} totals={t} theme={theme} target={target} />}
+        {TRACKS[game.gameId] && <RaceTrack players={players} totals={t} theme={theme} target={target} look={TRACKS[game.gameId]} />}
+        {game.gameId === "skipbo" && rounds.length > 0 && <CardTowers players={players} totals={t} theme={theme} />}
 
+        <div className="flex flex-wrap justify-center gap-2 mb-3">
+          {cfg.presets && (
+            <button onClick={() => setShowTarget(true)} className="press px-4 py-2 rounded-2xl font-bold" style={{ background: "#FAF3E4", color: "#22282A" }}>
+              🎯 Objectif : {target} points <span style={{ color: gameDef.accentDark }}>· Changer</span>
+            </button>
+          )}
+          <button onClick={() => setShowOrder(true)} className="press px-4 py-2 rounded-2xl font-bold" style={{ background: "#FAF3E4", color: "#22282A" }}>
+            🔀 Ordre des joueurs
+          </button>
+        </div>
         {cfg.targetHint && (
-          <div className="text-center text-sm mb-4" style={{ color: theme.onBgFaint }}>
+          <div className="text-center text-sm mb-4" style={{ color: theme.onBgSoft }}>
             {cfg.targetHint}
           </div>
         )}
 
         <div className="rounded-2xl overflow-hidden anim-in" style={{ background: "#FAF3E4" }}>
-          <div className="grid" style={{ gridTemplateColumns: `40px repeat(${players.length}, 1fr)` }}>
+          <div className="grid" style={{ gridTemplateColumns: `40px repeat(${players.length}, minmax(0,1fr))` }}>
             <div className="p-2 text-xs font-bold" style={{ color: "#96741F" }} />
             {players.map((p) => (
               <div key={p.id} className="p-2 text-center text-xs font-bold truncate" style={{ color: "#5a5348" }}>
@@ -1360,8 +2646,8 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
               +
             </div>
             {players.map((p) => (
-              <div key={p.id} className="flex items-center justify-center gap-0.5 border-l py-1.5" style={{ borderColor: "#E6D9B8" }}>
-                <button onClick={() => stepDraft(p.id, -1)} className="press w-5 h-5 rounded-full font-bold text-xs shrink-0" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+              <div key={p.id} className={`flex items-center justify-center gap-0.5 border-l py-1.5 ${players.length > 3 ? "flex-wrap" : ""}`} style={{ borderColor: "#E6D9B8" }}>
+                <button onClick={() => stepDraft(p.id, -1)} className="press w-6 h-6 rounded-full font-bold text-xs shrink-0" style={{ background: "#EFE7D4", color: "#5a5348" }}>
                   −
                 </button>
                 <input
@@ -1369,11 +2655,11 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
                   value={draft[p.id]}
                   onChange={(e) => setDraft({ ...draft, [p.id]: e.target.value })}
                   onKeyDown={(e) => e.key === "Enter" && addRound()}
-                  className="w-9 text-center py-1 outline-none bg-transparent font-bold text-sm"
+                  className={`${players.length > 3 ? "w-full order-first" : "w-9 min-w-0"} text-center py-1 outline-none bg-transparent font-bold text-sm`}
                   style={{ color: "#22282A" }}
                   placeholder="0"
                 />
-                <button onClick={() => stepDraft(p.id, 1)} className="press w-5 h-5 rounded-full font-bold text-xs shrink-0" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+                <button onClick={() => stepDraft(p.id, 1)} className="press w-6 h-6 rounded-full font-bold text-xs shrink-0" style={{ background: "#EFE7D4", color: "#5a5348" }}>
                   +
                 </button>
               </div>
@@ -1401,6 +2687,19 @@ function RoundsBoard({ theme, game, onUpdate, onRequestFinish, onQuit }) {
           </button>
         </div>
       </div>
+      {showOrder && (
+        <OrderDialog
+          players={players}
+          onApply={(order) => {
+            const next = reorderGame(game, order);
+            setShowOrder(false);
+            onUpdate(next);
+            announceOrder(next);
+          }}
+          onClose={() => setShowOrder(false)}
+        />
+      )}
+      {showTarget && <TargetDialog presets={cfg.presets} current={target} players={players} totals={t} accent={gameDef.accentDark} onApply={changeTarget} onClose={() => setShowTarget(false)} />}
     </div>
   );
 }
@@ -1436,7 +2735,7 @@ function History({ theme, history, onBack, onDelete }) {
               <div className="flex flex-wrap gap-3 mb-2">
                 {h.finalScores
                   .slice()
-                  .sort((a, b) => b.score - a.score)
+                  .sort((a, b) => (ROUND_CONFIG[h.gameId]?.compare === "lower" ? a.score - b.score : b.score - a.score))
                   .map((s) => (
                     <div key={s.playerId} className="text-sm font-bold" style={{ color: "#5a5348" }}>
                       {s.name}: {s.score}
@@ -1454,93 +2753,240 @@ function History({ theme, history, onBack, onDelete }) {
   );
 }
 
-/* ---------- Lanceur de dés (3 lancers, dés à conserver) ---------- */
+/* ---------- Dés en 3D ---------- */
 
-const DICE_FACES = ["", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
+const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+const FACE_POS = { 1: "rotateY(0deg)", 2: "rotateY(90deg)", 3: "rotateX(90deg)", 4: "rotateX(-90deg)", 5: "rotateY(-90deg)", 6: "rotateY(180deg)" };
+const SHOW = { 1: [0, 0], 2: [0, -90], 3: [-90, 0], 4: [90, 0], 5: [0, 90], 6: [0, 180] };
 
-function DiceRoller({ onClose }) {
+function Die3D({ rot, size = 52, kept, idle }) {
+  return (
+    <div style={{ width: size, height: size, perspective: 320 }}>
+      <div className={idle ? "die-idle" : ""} style={{ width: size, height: size, position: "relative", transformStyle: "preserve-3d", transform: `rotateX(${rot[0]}deg) rotateY(${rot[1]}deg)`, transition: "transform .95s cubic-bezier(.2,.75,.25,1.06)" }}>
+        {[1, 2, 3, 4, 5, 6].map((f) => (
+          <div
+            key={f}
+            className="absolute inset-0 grid grid-cols-3 p-1.5"
+            style={{ transform: `${FACE_POS[f]} translateZ(${size / 2}px)`, background: kept ? "#F0C75E" : "#FFFDF7", border: `2px solid ${kept ? "#96741F" : "#D8CDB2"}`, borderRadius: 10, backfaceVisibility: "hidden" }}
+          >
+            {Array.from({ length: 9 }, (_, i) => (
+              <span key={i} className="flex items-center justify-center">
+                {PIPS[f].includes(i) && <span className="rounded-full" style={{ width: size * 0.17, height: size * 0.17, background: f === 1 ? "#C4432D" : "#22282A" }} />}
+              </span>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function comboOf(dice) {
+  const counts = {};
+  dice.forEach((v) => (counts[v] = (counts[v] || 0) + 1));
+  const c = Object.values(counts).sort((a, b) => b - a);
+  const faces = Object.keys(counts).sort().join("");
+  const sum = dice.reduce((a, b) => a + b, 0);
+  if (c[0] === 5) return { key: "yams", label: "YAMS !", points: 50, emoji: "🤩" };
+  if (faces === "12345" || faces === "23456") return { key: "grande", label: "Grande suite", points: 40, emoji: "🚀" };
+  if (c[0] === 4) return { key: "carre", label: "Carré", points: sum, emoji: "🔥" };
+  if (c[0] === 3 && c[1] === 2) return { key: "full", label: "Full", points: 25, emoji: "🏠" };
+  if (["1234", "2345", "3456"].some((s) => s.split("").every((f) => counts[f]))) return { key: "petite", label: "Petite suite", points: 30, emoji: "🪜" };
+  if (c[0] === 3) return { key: "brelan", label: "Brelan", points: sum, emoji: "👌" };
+  return null;
+}
+
+/* ---------- Lanceur de dés (3 lancers, dés à conserver, secousse du téléphone) ---------- */
+
+function DiceRoller({ player, onClose }) {
   const [dice, setDice] = useState([null, null, null, null, null]);
+  const [rots, setRots] = useState(() => [0, 1, 2, 3, 4].map((i) => [-20, 25 + i * 20]));
   const [kept, setKept] = useState([false, false, false, false, false]);
   const [rollsLeft, setRollsLeft] = useState(3);
   const [rolling, setRolling] = useState(false);
+  const [combo, setCombo] = useState(null);
+  const rollRef = useRef(null);
+  const timerRef = useRef(null);
 
   function rollDice() {
-    if (rollsLeft <= 0 || rolling) return;
-    playRoll();
-    vibrate([10, 40, 10]);
+    if (rollsLeft <= 0 || rolling || kept.every(Boolean)) return false;
+    const next = dice.map((v, i) => (kept[i] ? v : Math.floor(Math.random() * 6) + 1));
+    [0, 0.09, 0.2, 0.33, 0.5, 0.7].forEach((d) => beep(220 + Math.random() * 180, 0.05, "square", 0.045, d));
+    vibrate([10, 40, 10, 60, 10, 80, 20]);
+    setCombo(null);
     setRolling(true);
-    setTimeout(() => {
-      setDice((prev) => prev.map((v, i) => (kept[i] ? v : Math.floor(Math.random() * 6) + 1)));
-      setRollsLeft((r) => r - 1);
+    setDice(next);
+    setRollsLeft((r) => r - 1);
+    setRots((prev) =>
+      prev.map((r, i) => {
+        if (kept[i]) return r;
+        const [tx, ty] = SHOW[next[i]];
+        return [360 * (Math.ceil(r[0] / 360) + 2) + tx, 360 * (Math.ceil(r[1] / 360) + 1 + (i % 2)) + ty];
+      })
+    );
+    timerRef.current = setTimeout(() => {
       setRolling(false);
-    }, 260);
+      const c = comboOf(next);
+      setCombo(c);
+      if (c && c.key === "yams") {
+        playFanfare();
+        shake();
+        announce("YAMS !", player ? `${player.name} est en feu` : "Incroyable", "🤩", "#C4432D");
+        rain(["🎲", "⭐", "💰"], 46);
+        fireworks(6);
+        vibrate([60, 40, 60, 40, 200]);
+        foundSecret("yams");
+      } else if (c) {
+        playTada();
+        burst(window.innerWidth / 2, window.innerHeight * 0.45, [c.emoji, "✨"], 14, 9);
+      }
+    }, 1000);
+    return true;
   }
+  rollRef.current = rollDice;
+
+  // Secouer le téléphone lance les dés (fonctionne sans autorisation sur Android).
+  useEffect(() => {
+    let last = null;
+    let hits = 0;
+    let lastHit = 0;
+    let lastRoll = 0;
+    function onMotion(e) {
+      const a = e.accelerationIncludingGravity;
+      if (!a || a.x == null) return;
+      const now = Date.now();
+      if (last && Math.abs(a.x - last.x) + Math.abs(a.y - last.y) + Math.abs(a.z - last.z) > 22) {
+        hits = now - lastHit < 500 ? hits + 1 : 1;
+        lastHit = now;
+        if (hits >= 3 && now - lastRoll > 1800) {
+          lastRoll = now;
+          hits = 0;
+          if (rollRef.current()) foundSecret("shake");
+        }
+      }
+      last = { x: a.x, y: a.y, z: a.z };
+    }
+    window.addEventListener("devicemotion", onMotion);
+    return () => {
+      window.removeEventListener("devicemotion", onMotion);
+      clearTimeout(timerRef.current);
+    };
+  }, []);
 
   function toggleKeep(i) {
-    if (dice[i] == null || rollsLeft === 0) return;
+    if (dice[i] == null || rollsLeft === 0 || rolling) return;
     setKept((prev) => prev.map((k, idx) => (idx === i ? !k : k)));
+    beep(kept[i] ? 440 : 740, 0.07, "triangle", 0.06);
     vibrate(8);
   }
 
   function newTurn() {
+    if (rolling) return;
     setDice([null, null, null, null, null]);
     setKept([false, false, false, false, false]);
     setRollsLeft(3);
+    setCombo(null);
   }
 
   const hasRolled = dice.some((v) => v != null);
+  let help = "Appuie sur le bouton ou secoue le téléphone";
+  if (rolling) help = "Ça roule...";
+  else if (hasRolled && rollsLeft > 0) help = "Touche les dés que tu veux garder";
+  else if (hasRolled) help = "C'est fini, note ton score sur la feuille";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center px-6" style={{ background: "rgba(8,12,10,0.6)" }}>
-      <div className="pop-in rounded-3xl px-6 py-7 text-center shadow-2xl w-full" style={{ background: "#FAF3E4", maxWidth: 420 }}>
-        <div className="font-display text-2xl mb-1" style={{ color: "#22282A" }}>
-          🎲 Lancer de dés
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4" style={{ background: "rgba(8,12,10,0.65)" }}>
+      <div className="pop-in rounded-3xl px-4 py-6 text-center shadow-2xl w-full" style={{ background: "#FAF3E4", maxWidth: 420 }}>
+        <div className="font-display text-2xl" style={{ color: "#22282A" }}>
+          {player ? `${avatarFor(player).emoji} À ${player.name} de lancer` : "🎲 Lancer de dés"}
         </div>
-        <div className="text-sm mb-5" style={{ color: "#5a5348" }}>
-          {rollsLeft > 0
-            ? `${3 - rollsLeft === 0 ? "1er" : rollsLeft === 2 ? "2e" : "3e"} lancer disponible — touche un dé pour le conserver`
-            : "Lancers terminés — note ton score sur la feuille"}
+        <div className="text-sm mb-4" style={{ color: "#5a5348" }}>
+          {help}
         </div>
 
-        <div className="flex justify-center gap-2 mb-6 flex-wrap">
+        <div className="rounded-2xl mb-3 flex justify-center items-center gap-2" style={{ background: "radial-gradient(circle at 50% 30%, #2A6B53, #17402F)", height: 118, boxShadow: "inset 0 3px 12px rgba(0,0,0,.45)" }}>
           {dice.map((v, i) => (
             <button
               key={i}
               onClick={() => toggleKeep(i)}
               disabled={v == null}
-              className={`press w-16 h-16 rounded-2xl flex items-center justify-center text-4xl ${rolling && !kept[i] ? "dice-rolling" : ""}`}
-              style={{
-                background: kept[i] ? "#D4A537" : "white",
-                border: `3px solid ${kept[i] ? "#96741F" : "#D8CDB2"}`,
-                transform: kept[i] ? "scale(1.05)" : "scale(1)",
-                color: "#22282A",
-                transition: "transform .2s ease, background .2s ease",
-              }}
+              aria-label={v == null ? "Dé pas encore lancé" : `Dé ${v}${kept[i] ? ", gardé" : ""}`}
+              className={rolling && !kept[i] ? "die-throw" : ""}
+              style={{ animationDelay: `${i * 45}ms`, transform: kept[i] ? "translateY(-14px)" : "none", transition: "transform .25s cubic-bezier(.34,1.56,.64,1)" }}
             >
-              {v == null ? "?" : DICE_FACES[v]}
+              <Die3D rot={rots[i]} kept={kept[i]} idle={v == null} size={48} />
             </button>
           ))}
         </div>
 
-        <div className="flex flex-col gap-2">
-          <button
-            onClick={rollDice}
-            disabled={rollsLeft === 0 || rolling}
-            className="press w-full py-3 rounded-2xl font-display text-lg text-white transition-opacity"
-            style={{ background: "#96741F", opacity: rollsLeft === 0 ? 0.4 : 1 }}
-          >
-            {hasRolled ? `Relancer les dés non gardés (${rollsLeft} restant${rollsLeft > 1 ? "s" : ""})` : "Lancer les 5 dés"}
+        <div className="flex items-center justify-center mb-3" style={{ minHeight: 44 }}>
+          {combo && !rolling && (
+            <div key={combo.key + rollsLeft} className="pop-in px-4 py-2 rounded-2xl font-display text-lg text-white" style={{ background: combo.key === "yams" ? "#C4432D" : "#22795F" }}>
+              {combo.emoji} {combo.label} : {combo.points} pts
+            </div>
+          )}
+        </div>
+
+        <button onClick={rollDice} disabled={rollsLeft === 0 || rolling || kept.every(Boolean)} className="press w-full py-3 rounded-2xl font-display text-lg text-white mb-2" style={{ background: "#96741F", opacity: rollsLeft === 0 || kept.every(Boolean) ? 0.4 : 1 }}>
+          {hasRolled ? `Relancer (${rollsLeft} restant${rollsLeft > 1 ? "s" : ""})` : "Lancer les 5 dés"}
+        </button>
+        <div className="flex gap-2">
+          <button onClick={newTurn} className="press flex-1 py-3 rounded-2xl font-bold" style={{ background: "#EFE7D4", color: "#5a5348" }}>
+            Recommencer
           </button>
-          <div className="flex gap-2">
-            <button onClick={newTurn} className="press flex-1 py-3 rounded-2xl font-bold" style={{ background: "#EFE7D4", color: "#5a5348" }}>
-              Nouveau tour
-            </button>
-            <button onClick={onClose} className="press flex-1 py-3 rounded-2xl font-display text-white" style={{ background: "#2E9E7E" }}>
-              Fermer
-            </button>
-          </div>
+          <button onClick={onClose} className="press flex-1 py-3 rounded-2xl font-display text-white" style={{ background: "#22795F" }}>
+            Fermer
+          </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/* ---------- Podium de fin de partie ---------- */
+
+function Podium({ finalScores, players, lowerWins }) {
+  const better = (a, b) => (lowerWins ? a < b : a > b);
+  const ranked = finalScores
+    .map((s) => ({ ...s, rank: 1 + finalScores.filter((o) => better(o.score, s.score)).length, player: players.find((p) => p.id === s.playerId) || { name: s.name } }))
+    .sort((a, b) => a.rank - b.rank);
+  const top = ranked.slice(0, 3);
+  const order = [top[1], top[0], top[2]].filter(Boolean);
+  const heights = { 1: 92, 2: 62, 3: 40 };
+  const colors = { 1: "#D4A537", 2: "#9AA5AB", 3: "#B77B4B" };
+  return (
+    <div className="mb-5">
+      <div className="flex items-end justify-center gap-2" style={{ minHeight: 176 }}>
+        {order.map((s) => (
+          <div key={s.playerId} className="flex flex-col items-center" style={{ width: 84 }}>
+            <div className={`relative text-4xl ${s.rank === 1 ? "dancer" : "bob"}`}>
+              {avatarFor(s.player).emoji}
+              {s.rank === 1 && (
+                <span className="absolute text-2xl" style={{ left: "50%", top: -20, transform: "translateX(-50%) rotate(8deg)" }}>
+                  👑
+                </span>
+              )}
+            </div>
+            <div className="text-xs font-bold truncate w-full text-center" style={{ color: "#22282A" }}>
+              {s.name}
+            </div>
+            <div className="podium-rise w-full rounded-t-xl flex flex-col items-center pt-1 text-white overflow-hidden" style={{ height: heights[s.rank] || 40, background: colors[s.rank] || colors[3], animationDelay: `${(4 - Math.min(3, s.rank)) * 0.22}s` }}>
+              <span className="font-display text-xl" style={{ lineHeight: 1.1, color: "#22282A" }}>
+                {s.score}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+      {ranked.length > 3 && (
+        <div className="flex justify-center gap-4 mt-2 text-xs font-bold" style={{ color: "#5a5348" }}>
+          {ranked.slice(3).map((s) => (
+            <span key={s.playerId}>
+              {avatarFor(s.player).emoji} {s.name} : {s.score}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1651,7 +3097,8 @@ function WinCelebration({ celebration, onClose }) {
     }
 
     raf = requestAnimationFrame(tick);
-    const panelTimer = setTimeout(() => setShowPanel(true), 900);
+    const panelTimer = setTimeout(() => setShowPanel(true), 1500);
+    fireworks(4);
 
     function onResize() {
       w = canvas.width = window.innerWidth;
@@ -1672,33 +3119,14 @@ function WinCelebration({ celebration, onClose }) {
       <canvas ref={canvasRef} className="absolute inset-0" />
       {showPanel && (
         <div className="absolute inset-0 flex items-center justify-center px-6">
-          <div className="pop-in rounded-3xl px-8 py-7 text-center shadow-2xl" style={{ background: "#FAF3E4", maxWidth: 420 }}>
-            <div className="text-5xl mb-2">🏆</div>
-            <div className="font-display text-2xl mb-1" style={{ color: "#22282A" }}>
+          <div className="pop-in rounded-3xl px-6 py-6 text-center shadow-2xl w-full" style={{ background: "#FAF3E4", maxWidth: 420 }}>
+            <div className="font-display text-3xl" style={{ color: "#22282A" }}>
               Victoire !
             </div>
-            <div className="font-body font-bold mb-3" style={{ color: "#5a5348" }}>
+            <div className="font-body font-bold mb-1" style={{ color: "#5a5348" }}>
               {celebration.winnerText}
             </div>
-            {celebration.finalScores && (
-              <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 mb-6">
-                {celebration.finalScores
-                  .slice()
-                  .sort((a, b) => b.score - a.score)
-                  .map((s) => {
-                    const isWinner = celebration.winnerIds?.includes(s.playerId);
-                    return (
-                      <span
-                        key={s.playerId}
-                        className={isWinner ? "text-sm font-bold" : "text-xs"}
-                        style={{ color: isWinner ? "#96741F" : "#9a9080" }}
-                      >
-                        {s.name} : {s.score}
-                      </span>
-                    );
-                  })}
-              </div>
-            )}
+            <Podium finalScores={celebration.finalScores} players={celebration.players} lowerWins={celebration.lowerWins} />
             <button onClick={onClose} className="press px-6 py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#2E9E7E" }}>
               Retour à l'accueil
             </button>
