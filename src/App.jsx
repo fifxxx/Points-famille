@@ -760,6 +760,7 @@ export default function App() {
     if (activeGames.length >= MAX_ACTIVE_GAMES) return;
     setPendingGameId(gameId);
     setView("setup");
+    window.scrollTo(0, 0);
   }
 
   function beginGame(players, startingPlayerId, target) {
@@ -787,6 +788,7 @@ export default function App() {
   function resumeActive(id) {
     setOpenGameId(id);
     setView("game");
+    window.scrollTo(0, 0);
   }
 
   function abandonActive(id) {
@@ -823,14 +825,18 @@ export default function App() {
     const winners = finishedGame.players.filter((p) => winnerIds.includes(p.id));
     setCelebration({ winners, winnerText, finalScores, winnerIds, players: finishedGame.players, lowerWins: ROUND_CONFIG[finishedGame.gameId]?.compare === "lower" });
     if (finishedGame.gameId === "petanque" && finalScores.some((s) => s.score >= 13) && finalScores.some((s) => s.score === 0)) {
-      announce("FANNY !", "13 à 0, quelle leçon", "🙈", "#B0568A");
-      foundSecret("fanny");
+      // Après la révélation du gagnant.
+      setTimeout(() => {
+        announce("FANNY !", "13 à 0, quelle leçon", "🙈", "#B0568A");
+        foundSecret("fanny");
+      }, 7600);
     }
   }
 
   function closeCelebration() {
     setCelebration(null);
     setView("home");
+    window.scrollTo(0, 0);
   }
 
   function deleteHistoryEntry(id) {
@@ -866,6 +872,7 @@ export default function App() {
       input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
       input[type=number] { -moz-appearance: textfield; }
       html, body { overflow-x: clip; }
+      :root { --haut: env(safe-area-inset-top, 0px); }
 
       @keyframes titleWave { 0%,12%,100% { transform: none; } 6% { transform: translateY(-10px) rotate(-5deg); } }
       .title-letter { display:inline-block; animation: titleWave 5s ease-in-out infinite; }
@@ -934,6 +941,22 @@ export default function App() {
       .gallop { animation: gallop .26s ease-in-out infinite; }
       @keyframes tumble { to { transform: rotate(720deg); } }
       .tumble { animation: tumble 1s ease-out; }
+
+      @keyframes raysTurn { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+      .win-rays { position:absolute; width:250vmax; height:250vmax; left:calc(50% - 125vmax); top:calc(42% - 125vmax); opacity:.5; animation: raysTurn 26s linear infinite; }
+      @keyframes spotSweep { from { transform: rotate(var(--a)); } to { transform: rotate(var(--b)); } }
+      .spot { position:absolute; bottom:-10%; width:46vw; max-width:260px; height:125%; background: linear-gradient(to top, rgba(255,240,190,.5), rgba(255,240,190,0)); clip-path: polygon(46% 100%, 54% 100%, 100% 0, 0 0); transform-origin: 50% 100%; animation: spotSweep .8s ease-in-out infinite alternate; }
+      @keyframes winFlash { from { opacity:1; } to { opacity:0; } }
+      .win-flash { position:absolute; inset:0; background:white; animation: winFlash .5s ease-out both; }
+      @keyframes winBoom { 0% { transform: scale(0) rotate(-200deg); } 55% { transform: scale(1.35) rotate(14deg); } 75% { transform: scale(.9) rotate(-6deg); } 100% { transform: none; } }
+      .win-boom { animation: winBoom .75s ease-out backwards; }
+      @keyframes crownFall { 0% { transform: translate(-50%,-70vh) rotate(-300deg); } 65% { transform: translate(-50%,0) rotate(8deg); } 80% { transform: translate(-50%,-20px) rotate(-6deg); } 100% { transform: translate(-50%,0) rotate(8deg); } }
+      .win-crown { position:absolute; left:50%; top:-46px; font-size:64px; line-height:1; z-index:2; transform: translate(-50%,0) rotate(8deg); animation: crownFall .8s .65s ease-in backwards; }
+      @keyframes winName { 0% { opacity:0; transform: scale(3) rotate(-4deg); } 70% { opacity:1; transform: scale(.94) rotate(-4deg); } 100% { transform: rotate(-4deg); } }
+      .win-name { line-height:1.1; padding:6px 24px; margin-top:14px; border-radius:20px; border:5px solid white; transform: rotate(-4deg); animation: winName .45s .4s ease-out backwards; }
+      .win-sub { margin-top:14px; text-shadow: 0 2px 8px rgba(0,0,0,.8); animation: floatIn .4s .9s ease-out backwards; }
+      @keyframes winPanel { from { transform: translateY(110vh) rotate(6deg); } 70% { transform: translateY(-14px) rotate(-1deg); } to { transform: none; } }
+      .win-panel { animation: winPanel .6s ease-out backwards; }
 
       @keyframes podium { from { height:0; } }
       .podium-rise { animation: podium .55s cubic-bezier(.2,.9,.3,1.2) backwards; }
@@ -1104,7 +1127,7 @@ function ThemeToggle({ theme, onToggle }) {
     <button
       onClick={onToggle}
       className="press fixed right-3 z-30 w-10 h-10 rounded-full flex items-center justify-center text-xl shadow-lg"
-      style={{ top: 8, background: theme.toggleBg, border: `2px solid ${theme.onBgFaint}` }}
+      style={{ top: "calc(8px + var(--haut))", background: theme.toggleBg, border: `2px solid ${theme.onBgFaint}` }}
       title={theme.key === "night" ? "Passer en mode jour" : "Passer en mode nuit"}
     >
       {theme.icon}
@@ -1125,7 +1148,7 @@ function SoundToggle() {
     <button
       onClick={toggle}
       className="press fixed z-30 w-10 h-10 rounded-full flex items-center justify-center text-lg shadow-lg"
-      style={{ top: 8, right: 60, background: "rgba(255,255,255,0.9)", border: "2px solid rgba(0,0,0,0.08)" }}
+      style={{ top: "calc(8px + var(--haut))", right: 60, background: "rgba(255,255,255,0.9)", border: "2px solid rgba(0,0,0,0.08)" }}
       title={on ? "Couper le son" : "Activer le son"}
     >
       {on ? "🔊" : "🔇"}
@@ -1174,7 +1197,7 @@ function Home({ theme, season, activeGames, maxActiveGames, onPick, onResume, on
   }
 
   return (
-    <div className="max-w-3xl mx-auto px-5 pt-16 pb-16 relative">
+    <div className="max-w-3xl mx-auto px-5 pb-16 relative" style={{ paddingTop: "calc(4rem + var(--haut))" }}>
       <div className="text-center mb-8 relative">
         <button onClick={pokeTrophy} className="press text-6xl mb-1" aria-label="Trophée">
           <span className="inline-block trophy">🏆</span>
@@ -1613,110 +1636,387 @@ function WheelStage({ players, run, onSay, onEnd }) {
   );
 }
 
-function RaceStage({ players, run, onSay, onEnd }) {
-  const runners = useRef({});
-  const [count, setCount] = useState(null);
-  const [slipping, setSlipping] = useState(null);
+// Course dessinée sur canvas : la caméra suit la tête, chaque coureur a ses péripéties.
+// Le gagnant est déjà tiré au sort ; on prépare à l'avance des trajectoires qui le font arriver premier.
+const RACE_MS = 7200;
+const RACE_LENGTH = 2600;
+const RACE_HURDLES = [0.3, 0.55, 0.78];
+const RACE_CROWD = ["🐸", "🐵", "🐷", "🐔", "🦊", "🐼", "🐻", "🐙", "🦉", "🐮"];
 
-  function place(id, p) {
-    const el = runners.current[id];
-    if (el) el.style.left = `calc(22px + (100% - 66px) * ${p})`;
-  }
+function planRace(players, winnerId) {
+  const STEP = 20;
+  const n = Math.ceil(RACE_MS / STEP);
+  const rival = pick(players.filter((p) => p.id !== winnerId)).id;
+  const unlucky = pick(players.filter((p) => p.id !== winnerId)).id;
+  return Object.fromEntries(
+    players.map((p) => {
+      const wins = p.id === winnerId;
+      const events = [];
+      if (p.id === unlucky || (wins && Math.random() < 0.45) || Math.random() < 0.2) events.push({ type: "slip", at: 1500 + Math.random() * 2600 });
+      if (wins) events.push({ type: "turbo", at: 5000 + Math.random() * 700 });
+      else if (Math.random() < 0.6) events.push({ type: "turbo", at: (events[0] ? events[0].at + 1300 : 1200) + Math.random() * 1000 });
+      const phase = Math.random() * 6.28;
+      const waves = 1.5 + Math.random() * 2;
+      const path = [0];
+      for (let i = 1; i <= n; i++) {
+        const t = i * STEP;
+        let v = Math.min(1, t / 500) * (1 + 0.35 * Math.sin((t / RACE_MS) * waves * 6.28 + phase));
+        events.forEach((e) => {
+          if (t < e.at) return;
+          if (e.type === "slip" && t < e.at + 900) v *= 0.06;
+          if (e.type === "turbo" && t < e.at + 900) v *= 2;
+        });
+        path.push(path[i - 1] + v);
+      }
+      const goal = wins ? 1 : p.id === rival ? 0.99 : 0.9 + Math.random() * 0.08;
+      const k = (goal * RACE_LENGTH) / path[n];
+      const at = (t) => {
+        const f = Math.max(0, t / STEP);
+        const i = Math.floor(f);
+        if (i >= n) return path[n] * k + (f - n) * STEP * (wins ? 0.05 : 0.22);
+        return (path[i] + (path[i + 1] - path[i]) * (f - i)) * k;
+      };
+      events.forEach((e) => (e.x = at(e.at)));
+      return [p.id, { at, events }];
+    })
+  );
+}
+
+function RaceStage({ players, run, onSay, onEnd }) {
+  const holderRef = useRef(null);
+  const canvasRef = useRef(null);
+  const lane = Math.min(58, 220 / players.length);
+  const SKY = 84;
+  const H = Math.round(SKY + lane * players.length + 10);
 
   useEffect(() => {
-    players.forEach((p) => place(p.id, 0));
-    if (!run) return undefined;
-    let raf;
-    const timers = [];
-    const later = (fn, ms) => timers.push(setTimeout(fn, ms));
-    const WIN_MS = 5600;
-    const others = players.filter((p) => p.id !== run.winnerId);
-    const clumsy = pick(others);
-    // Chacun court à son rythme avec des coups de mou et des accélérations : le vainqueur finit toujours premier.
-    const pace = Object.fromEntries(
-      players.map((p) => [p.id, { ms: p.id === run.winnerId ? WIN_MS : WIN_MS * (1.07 + Math.random() * 0.16), waves: 1 + Math.random() * 1.6, phase: Math.random() * 6.28, amp: 0.28 + Math.random() * 0.2 }])
-    );
-    const progress = (id, ms) => {
-      const c = pace[id];
-      const u = Math.min(1, ms / c.ms);
-      return Math.max(0, Math.min(1, u + c.amp * u * (1 - u) * Math.sin(c.waves * 6.28 * u + c.phase)));
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext("2d");
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    let W = 300;
+    const resize = () => {
+      W = Math.max(200, holderRef.current.clientWidth);
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
     };
+    resize();
+    const watcher = new ResizeObserver(resize);
+    watcher.observe(holderRef.current);
 
-    [3, 2, 1].forEach((n, i) =>
-      later(() => {
-        setCount(n);
-        beep(440, 0.12, "sine", 0.07);
-        vibrate(10);
-      }, i * 600)
-    );
-    later(() => {
-      setCount(null);
-      beep(880, 0.3, "sine", 0.08);
-      onSay("C'est parti !");
-      const t0 = performance.now();
-      let best = {};
-      let leader = null;
-      let saidAt = 0;
-      let hoof = 0;
-      const step = (now) => {
-        const ms = now - t0;
-        players.forEach((p) => {
-          // On ne recule jamais.
-          best[p.id] = Math.max(best[p.id] || 0, progress(p.id, ms));
-          place(p.id, best[p.id]);
-        });
-        const first = players.reduce((a, b) => (best[b.id] > best[a.id] ? b : a));
-        if (ms > 900 && first.id !== leader && ms - saidAt > 850 && ms < WIN_MS - 300) {
-          leader = first.id;
-          saidAt = ms;
-          onSay(pick([`${first.name} passe devant !`, `Et voilà ${first.name} !`, `${first.name} accélère !`]));
+    const plan = run ? planRace(players, run.winnerId) : null;
+    const said = new Set();
+    let dust = [];
+    let clock = run ? -2100 : null; // temps de course ; négatif pendant les feux
+    let ended = false;
+    let endedAt = 0;
+    let leader = null;
+    let talkAt = 0;
+    let stepAt = 0;
+    let light = 0;
+    let last = performance.now();
+    let raf;
+
+    const once = (key, fn) => {
+      if (said.has(key)) return;
+      said.add(key);
+      fn();
+    };
+    function talk(text) {
+      talkAt = clock;
+      onSay(text);
+    }
+    function puff(x, y, color, count, power = 1) {
+      for (let i = 0; i < count; i++) dust.push({ x, y, vx: (-0.5 - Math.random()) * 70 * power, vy: -Math.random() * 60 * power, r: 2 + Math.random() * 4, color, life: 1 });
+    }
+
+    function runner(p, x, y, now, { speed = 1, jump = 0, slip = 0, turbo = false, happy = false, sad = false }) {
+      const size = lane * 0.66;
+      const leg = lane * 0.24;
+      const pace = now / (turbo ? 32 : 52) + p.id.charCodeAt(0);
+      const swing = speed > 0.02 && !happy ? 1 : 0;
+      const hop = happy ? Math.abs(Math.sin(now / 130)) * lane * 0.3 : jump + Math.abs(Math.sin(pace)) * 3 * swing;
+      ctx.fillStyle = "rgba(0,0,0,.22)";
+      ctx.beginPath();
+      ctx.ellipse(x, y, size * 0.42 * (1 - hop / 80), 4, 0, 0, 7);
+      ctx.fill();
+      ctx.save();
+      ctx.translate(x, y - hop);
+      if (slip > 0) {
+        ctx.translate(0, -leg - size * 0.35);
+        ctx.rotate(-slip * 12.56);
+        ctx.translate(0, leg + size * 0.35);
+      } else if (turbo) ctx.rotate(0.16);
+      ctx.strokeStyle = avatarFor(p).color;
+      ctx.lineWidth = Math.max(3, lane * 0.085);
+      ctx.lineCap = "round";
+      [0, Math.PI].forEach((o, i) => {
+        const a = Math.sin(pace + o) * 0.95 * swing + (swing ? 0 : i ? 0.2 : -0.2);
+        const fx = Math.sin(a) * leg * 1.25;
+        const fy = -leg + Math.cos(a) * leg;
+        ctx.beginPath();
+        ctx.moveTo(i ? 3 : -3, -leg - 2);
+        ctx.lineTo(fx, fy);
+        ctx.stroke();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.strokeStyle = "#22282A";
+        ctx.save();
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(fx + 3, fy, lane * 0.11, lane * 0.065, a * 0.4, 0, 7);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+        ctx.strokeStyle = avatarFor(p).color;
+      });
+      const tilt = happy ? Math.sin(now / 130) * 0.25 : Math.sin(pace) * 0.09 * swing;
+      ctx.translate(0, -leg - size * 0.5);
+      ctx.rotate(tilt);
+      drawEmoji(ctx, avatarFor(p).emoji, 0, 0, size);
+      ctx.restore();
+      const top = y - hop - leg - size;
+      if (slip > 0) drawEmoji(ctx, "💫", x + 2, top - 1, size * 0.45);
+      if (happy) drawEmoji(ctx, "👑", x, top - 1, size * 0.55);
+      if (sad && Math.floor(now / 500) % 2) drawEmoji(ctx, "💧", x + size * 0.5, top + size * 0.35, size * 0.32);
+    }
+
+    function step(now) {
+      const dt = Math.min(50, now - last);
+      last = now;
+      let pos = players.map(() => 0);
+      let finale = false;
+      if (run) {
+        const before = clock;
+        // Ralenti juste avant l'arrivée.
+        finale = clock > RACE_MS - 480 && clock < RACE_MS;
+        clock += dt * (finale ? 0.28 : 1);
+        if (clock < 0) {
+          const lit = Math.min(3, 1 + Math.floor((clock + 2100) / 700));
+          if (lit !== light) {
+            light = lit;
+            beep(440, 0.14, "sine", 0.07);
+            vibrate(10);
+            onSay(["", "À vos marques...", "Prêts...", "Attention..."][lit]);
+          }
+        } else {
+          if (before < 0) {
+            beep(880, 0.4, "sine", 0.09);
+            vibrate(40);
+            talk("Partez !");
+          }
+          pos = players.map((p) => plan[p.id].at(clock));
+          players.forEach((p, i) =>
+            plan[p.id].events.forEach((e, j) => {
+              if (clock < e.at) return;
+              once(`${p.id}${j}`, () => {
+                const y = SKY + lane * (i + 0.9);
+                if (e.type === "slip") {
+                  beep(700, 0.12, "sine", 0.06);
+                  beep(300, 0.25, "sine", 0.06, 0.1);
+                  puff(pos[i], y, "#F7D154", 8);
+                  talk(pick([`Oh non, ${p.name} glisse !`, `Aïe, la banane pour ${p.name} !`]));
+                } else {
+                  [300, 500, 800].forEach((f, k) => beep(f, 0.09, "sawtooth", 0.035, k * 0.05));
+                  puff(pos[i], y, "#F2716B", 10, 1.4);
+                  talk(pick([`Turbo pour ${p.name} !`, `${p.name} met le feu !`]));
+                }
+              });
+            })
+          );
+          const first = players[pos.indexOf(Math.max(...pos))];
+          if (clock > 900 && clock < RACE_MS - 700 && first.id !== leader && clock - talkAt > 950) {
+            leader = first.id;
+            talk(pick([`${first.name} passe devant !`, `Et voilà ${first.name} !`, `${first.name} prend la tête !`]));
+          }
+          if (finale) once("photo", () => talk("Photo-finish..."));
+          if (!ended && now - stepAt > (finale ? 260 : 110)) {
+            stepAt = now;
+            beep(finale ? 75 : 130 + Math.random() * 60, 0.04, finale ? "sine" : "square", finale ? 0.12 : 0.025);
+          }
+          if (clock >= RACE_MS && !ended) {
+            ended = true;
+            endedAt = now;
+            const i = players.findIndex((p) => p.id === run.winnerId);
+            puff(RACE_LENGTH, SKY + lane * (i + 0.5), "#F7D154", 16, 1.8);
+            onEnd();
+          }
         }
-        if (now - hoof > 125) {
-          hoof = now;
-          beep(130 + Math.random() * 60, 0.035, "square", 0.03);
+      }
+
+      const lead = Math.min(RACE_LENGTH, Math.max(...pos));
+      const anchor = W * (0.17 + 0.5 * Math.min(1, lead / 420));
+      const G = anchor - 20;
+      // Devant : distance réelle. Derrière : distance compressée, pour que personne ne sorte de l'image.
+      const sx = (x) => (x >= lead ? anchor + (x - lead) : anchor - G * Math.tanh((lead - x) / G));
+      const scroll = lead;
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const sky = ctx.createLinearGradient(0, 0, 0, SKY);
+      sky.addColorStop(0, "#59B4E8");
+      sky.addColorStop(1, "#CDEBF5");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, W, SKY);
+      drawEmoji(ctx, "☀️", W - 34, 24, 26);
+      for (let i = 0; i < 4; i++) drawEmoji(ctx, "☁️", ((((i * 130 - scroll * 0.06 - now * 0.004) % 520) + 520) % 520) - 60, 16 + (i % 2) * 14, 24);
+      [["#8FCB84", 0.14, 44, 15], ["#6DB368", 0.3, 54, 10]].forEach(([color, speed, base, amp]) => {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(0, SKY);
+        for (let x = 0; x <= W; x += 8) ctx.lineTo(x, base + Math.sin((x + scroll * speed) / 46) * amp * 0.6 + Math.sin((x + scroll * speed) / 19) * 2);
+        ctx.lineTo(W, SKY);
+        ctx.fill();
+      });
+      const wild = ended || finale;
+      for (let i = Math.floor((scroll * 0.7) / 27) - 1; i * 27 - scroll * 0.7 < W + 27; i++) {
+        const k = ((i % 10) + 10) % 10;
+        const up = Math.abs(Math.sin(now / (wild ? 90 : 210) + i * 1.7)) * (wild ? 10 : 4);
+        drawEmoji(ctx, RACE_CROWD[k], i * 27 - scroll * 0.7, 63 - up, 20);
+        if (k % 5 === 2) drawEmoji(ctx, wild ? "🎉" : "🚩", i * 27 - scroll * 0.7 + 12, 50 - up, 14);
+      }
+      ctx.fillStyle = "#FAF3E4";
+      ctx.fillRect(0, SKY - 11, W, 11);
+      for (let x = -(scroll % 48); x < W; x += 48) {
+        ctx.fillStyle = "#C4432D";
+        ctx.fillRect(x, SKY - 11, 24, 11);
+      }
+
+      players.forEach((p, i) => {
+        ctx.fillStyle = i % 2 ? "#D98A5B" : "#CF7B4C";
+        ctx.fillRect(0, SKY + lane * i, W, lane);
+        ctx.fillStyle = "rgba(255,255,255,.75)";
+        ctx.fillRect(0, SKY + lane * (i + 1) - 1, W, 2);
+      });
+      ctx.fillStyle = "#6DB368";
+      ctx.fillRect(0, SKY + lane * players.length, W, 10);
+      const trackH = lane * players.length;
+      ctx.fillStyle = "rgba(255,255,255,.16)";
+      for (let x = Math.floor((lead - W) / 90) * 90; x < lead + W; x += 90) ctx.fillRect(sx(x), SKY, 3, trackH);
+      ctx.fillStyle = "white";
+      if (lead < 500) ctx.fillRect(sx(0) + lane * 0.38, SKY, 4, trackH);
+      const fx = sx(RACE_LENGTH) + lane * 0.3;
+      if (fx < W + 30) {
+        const s = 7;
+        for (let r = 0; r * s < trackH; r++)
+          for (let c = 0; c < 3; c++) {
+            ctx.fillStyle = (r + c) % 2 ? "#22282A" : "white";
+            ctx.fillRect(fx + c * s, SKY + r * s, s, Math.min(s, trackH - r * s));
+          }
+        ctx.fillStyle = "#22282A";
+        ctx.fillRect(fx + 8, 22, 4, SKY - 22);
+        ctx.fillStyle = "#C4432D";
+        ctx.fillRect(fx - 24, 14, 70, 18);
+        ctx.fillStyle = "white";
+        ctx.font = "800 12px 'Baloo 2', sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("ARRIVÉE", fx + 11, 24);
+      }
+
+      players.forEach((p, i) => {
+        const y = SKY + lane * (i + 0.9);
+        const me = plan && plan[p.id];
+        let jump = 0;
+        let slip = 0;
+        let turbo = false;
+        if (me) {
+          RACE_HURDLES.forEach((f) => {
+            const x = f * RACE_LENGTH;
+            const d = (pos[i] - x) / (lane * 1.1);
+            if (Math.abs(d) < 1) jump = Math.max(jump, (1 - d * d) * lane * 0.42);
+            const hx = sx(x);
+            if (hx < -10 || hx > W + 10 || lead - x > W) return;
+            ctx.strokeStyle = "white";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(hx - 4, y);
+            ctx.lineTo(hx - 4, y - lane * 0.28);
+            ctx.lineTo(hx + 5, y - lane * 0.34);
+            ctx.lineTo(hx + 5, y - 5);
+            ctx.stroke();
+            ctx.strokeStyle = "#C4432D";
+            ctx.beginPath();
+            ctx.moveTo(hx - 4, y - lane * 0.28);
+            ctx.lineTo(hx + 5, y - lane * 0.34);
+            ctx.stroke();
+          });
+          me.events.forEach((e) => {
+            const since = clock - e.at;
+            if (since >= 0 && since < 900) {
+              if (e.type === "slip") slip = Math.max(0.001, 1 - Math.pow(1 - since / 900, 2));
+              else turbo = true;
+            }
+            const ex = sx(e.x);
+            if (since < 120 && ex < W + 20) drawEmoji(ctx, e.type === "slip" ? "🍌" : "⚡", ex + lane * 0.25, y - 5, lane * 0.34);
+          });
         }
-        if (ms < WIN_MS) raf = requestAnimationFrame(step);
-        else {
-          place(run.winnerId, 1);
-          onEnd();
+        const x = sx(pos[i]);
+        if (turbo) {
+          for (let k = 0; k < 3; k++) {
+            ctx.globalAlpha = 0.6 - k * 0.18;
+            ctx.fillStyle = "white";
+            ctx.fillRect(x - lane * (0.9 + k * 0.35) - Math.random() * 8, y - lane * (0.25 + k * 0.17), lane * 0.55, 2.5);
+          }
+          ctx.globalAlpha = 1;
+          drawEmoji(ctx, "🔥", x - lane * 0.5, y - lane * 0.24, lane * (0.36 + Math.random() * 0.1));
         }
-      };
+        const moving = run && clock > 0 && !(ended && p.id === run.winnerId);
+        if (moving && !slip && !jump && Math.random() < 0.3) puff(pos[i] - 8, y, "#F3DCC8", 1, 0.5);
+        const over = ended && pos[i] > RACE_LENGTH + 30;
+        runner(p, over ? Math.min(W - 24, x) : x, y, now, { speed: moving ? 1 : 0, jump: slip ? 0 : jump, slip, turbo, happy: ended && p.id === run.winnerId, sad: ended && p.id !== run.winnerId });
+      });
+
+      dust = dust.filter((d) => {
+        d.life -= dt / 600;
+        d.x += (d.vx * dt) / 1000;
+        d.y += (d.vy * dt) / 1000;
+        if (d.life <= 0) return false;
+        ctx.globalAlpha = d.life * 0.8;
+        ctx.fillStyle = d.color;
+        ctx.beginPath();
+        ctx.arc(sx(d.x), d.y, d.r * (1.6 - d.life * 0.6), 0, 7);
+        ctx.fill();
+        return true;
+      });
+      ctx.globalAlpha = 1;
+
+      if (run && clock < 500) {
+        const lw = 126;
+        ctx.globalAlpha = clock > 0 ? 1 - clock / 500 : 1;
+        ctx.fillStyle = "#22282A";
+        ctx.beginPath();
+        ctx.roundRect(W / 2 - lw / 2, H / 2 - 24, lw, 48, 24);
+        ctx.fill();
+        for (let k = 0; k < 3; k++) {
+          ctx.fillStyle = clock >= 0 ? "#4ED06A" : k < light ? "#F0433A" : "#4A5256";
+          ctx.beginPath();
+          ctx.arc(W / 2 + (k - 1) * 38, H / 2, 14, 0, 7);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+      if (finale) {
+        ctx.fillStyle = "rgba(0,0,0,.55)";
+        ctx.fillRect(0, 0, W, 12);
+        ctx.fillRect(0, H - 12, W, 12);
+      }
+      const flash = ended ? 1 - (now - endedAt) / 350 : 0;
+      if (flash > 0) {
+        ctx.fillStyle = `rgba(255,255,255,${flash * 0.9})`;
+        ctx.fillRect(0, 0, W, H);
+      }
       raf = requestAnimationFrame(step);
-      later(() => {
-        setSlipping(clumsy.id);
-        beep(700, 0.12, "sine", 0.05);
-        beep(350, 0.2, "sine", 0.05, 0.1);
-      }, 2300);
-      later(() => setSlipping(null), 3300);
-    }, 1800);
+    }
+    raf = requestAnimationFrame(step);
     return () => {
       cancelAnimationFrame(raf);
-      timers.forEach(clearTimeout);
-      setCount(null);
-      setSlipping(null);
+      watcher.disconnect();
     };
   }, [run && run.id]);
 
   return (
-    <div className="relative flex flex-col justify-center gap-1.5" style={{ minHeight: 268 }}>
-      {players.map((p, i) => (
-        <div key={p.id} className="relative h-12 rounded-xl overflow-hidden" style={{ background: i % 2 ? "#5B8F4F" : "#4B7F43" }}>
-          <div className="absolute top-0 bottom-0" style={{ right: 14, width: 12, background: "repeating-conic-gradient(#fff 0 25%, #22282A 0 50%) 0 0 / 12px 12px" }} />
-          <div ref={(el) => (runners.current[p.id] = el)} className="absolute top-0 bottom-0 flex items-center" style={{ left: 22, transform: "translateX(-50%)" }}>
-            <span className={`text-3xl inline-block ${slipping === p.id ? "tumble" : run && count === null ? "gallop" : "bob"}`} style={{ animationDelay: `${i * -0.11}s` }}>
-              {avatarFor(p).emoji}
-            </span>
-            {slipping === p.id && <span className="absolute text-lg" style={{ left: -10, bottom: 0 }}>🍌</span>}
-          </div>
-        </div>
-      ))}
-      {count !== null && (
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <span key={count} className="pop-in font-display text-white rounded-full flex items-center justify-center" style={{ width: 96, height: 96, fontSize: 60, background: "#C4432D", border: "5px solid white" }}>
-            {count}
-          </span>
-        </div>
-      )}
+    <div className="flex items-center" style={{ minHeight: 268 }}>
+      <div ref={holderRef} className="w-full rounded-2xl overflow-hidden" style={{ border: "4px solid #7A2036" }}>
+        <canvas ref={canvasRef} className="block" style={{ width: "100%", height: H }} aria-hidden="true" />
+      </div>
     </div>
   );
 }
@@ -2071,12 +2371,13 @@ function TopBar({ theme, onBack, backLabel = "Retour", title, icon, sticky }) {
       style={
         sticky
           ? {
+              paddingTop: "var(--haut)",
               background: theme.key === "night" ? "rgba(18,51,40,0.78)" : "rgba(234,242,236,0.85)",
               backdropFilter: "blur(8px)",
               WebkitBackdropFilter: "blur(8px)",
               borderBottom: `1px solid ${theme.onBgFaint}22`,
             }
-          : undefined
+          : { paddingTop: "var(--haut)" }
       }
     >
       <div className={`max-w-4xl mx-auto px-4 flex items-center justify-between ${sticky ? "py-3" : "pt-6 pb-2"}`}>
@@ -3679,6 +3980,7 @@ function Podium({ finalScores, players, lowerWins }) {
       <div className="flex items-end justify-center gap-2" style={{ minHeight: 176 }}>
         {order.map((s) => (
           <div key={s.playerId} className="flex flex-col items-center" style={{ width: 84 }}>
+            <div className="pop-in" style={{ animationDelay: `${(4 - Math.min(3, s.rank)) * 0.5}s` }}>
             <div className={`relative text-4xl ${s.rank === 1 ? "dancer" : "bob"}`}>
               {avatarFor(s.player).emoji}
               {s.rank === 1 && (
@@ -3687,10 +3989,11 @@ function Podium({ finalScores, players, lowerWins }) {
                 </span>
               )}
             </div>
+            </div>
             <div className="text-xs font-bold truncate w-full text-center" style={{ color: "#22282A" }}>
               {s.name}
             </div>
-            <div className="podium-rise w-full rounded-t-xl flex flex-col items-center pt-1 text-white overflow-hidden" style={{ height: heights[s.rank] || 40, background: colors[s.rank] || colors[3], animationDelay: `${(4 - Math.min(3, s.rank)) * 0.22}s` }}>
+            <div className="podium-rise w-full rounded-t-xl flex flex-col items-center pt-1 text-white overflow-hidden" style={{ height: heights[s.rank] || 40, background: colors[s.rank] || colors[3], animationDelay: `${(4 - Math.min(3, s.rank)) * 0.5 - 0.25}s` }}>
               <span className="font-display text-xl" style={{ lineHeight: 1.1, color: "#22282A" }}>
                 {s.score}
               </span>
@@ -3712,142 +4015,259 @@ function Podium({ finalScores, players, lowerWins }) {
 }
 
 function WinCelebration({ celebration, onClose }) {
-  const canvasRef = useRef(null);
-  const [showPanel, setShowPanel] = useState(false);
+  const trailRef = useRef(null);
+  const skyRef = useRef(null);
+  const [phase, setPhase] = useState(REDUCED_MOTION ? "podium" : "drum"); // drum, hero, podium
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const [face, setFace] = useState(0);
+  const winners = celebration.winners.length ? celebration.winners : [{ id: "bravo", name: "Bravo" }];
+  const color = avatarFor(winners[0]).color;
+  const names = winners.map((p) => p.name).join(" et ");
+
+  // Déroulé : roulement de tambour, révélation du gagnant, puis podium.
+  useEffect(() => {
+    if (phase === "drum") {
+      const spin = setInterval(() => setFace((f) => f + 1), 95);
+      for (let i = 0; i < 24; i++) beep(95 + (i % 2) * 18, 0.05, "triangle", 0.05 + i * 0.004, i * 0.065);
+      vibrate([20, 40, 20, 40, 20, 40, 20, 40, 20, 40, 20, 40, 20]);
+      const next = setTimeout(() => setPhase("hero"), 1650);
+      return () => {
+        clearInterval(spin);
+        clearTimeout(next);
+      };
+    }
+    if (phase === "hero") {
+      [523, 523, 523, 659, 784, 659, 784, 1046].forEach((f, i) => beep(f, i === 7 ? 0.6 : 0.14, "triangle", 0.08, [0, 0.12, 0.24, 0.36, 0.52, 0.68, 0.8, 0.94][i]));
+      beep(65, 0.5, "sine", 0.14);
+      vibrate([80, 50, 40, 50, 160]);
+      const cry = setTimeout(() => {
+        playAnimal(winners[0]);
+        animalOf(winners[0]).party();
+      }, 1300);
+      const next = setTimeout(() => setPhase("podium"), 3900);
+      return () => {
+        clearTimeout(cry);
+        clearTimeout(next);
+      };
+    }
+    [0.5, 1, 1.5].forEach((t, i) => beep([330, 440, 660][i], 0.16, "triangle", 0.07, t));
+    return undefined;
+  }, [phase]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext("2d");
-    let w = (canvas.width = window.innerWidth);
-    let h = (canvas.height = window.innerHeight);
-
-    const winners = celebration.winners.length ? celebration.winners : [{ name: "Bravo", emoji: "🎉", color: "#D4A537" }];
-    const sprites = winners.map((p) => avatarFor(p));
-
-    playFanfare();
-    vibrate([40, 60, 40, 60, 120]);
-
-    const confettiColors = ["#D4A537", "#4A7FE0", "#2E9E7E", "#C4432D", "#E63946", "#B5679E"];
-    const confetti = Array.from({ length: 44 }, (_, i) => ({
-      x: Math.random() * w,
-      y: -20 - Math.random() * h * 0.6,
-      vy: 2 + Math.random() * 3,
-      vx: (Math.random() - 0.5) * 1.6,
-      rot: Math.random() * Math.PI * 2,
-      vrot: (Math.random() - 0.5) * 0.25,
-      color: confettiColors[i % confettiColors.length],
-      w: 7 + Math.random() * 4,
-      h: 12 + Math.random() * 5,
-    }));
-
-    const balls = [];
-    let spawnCount = 0;
-    const maxBalls = 16;
-    let spawnTimer = 0;
-    let raf;
-    let running = true;
-
-    function spawnBall() {
-      const sprite = sprites[spawnCount % sprites.length];
-      balls.push({
-        x: 40 + Math.random() * 60,
-        y: h - 20,
-        vx: 4 + Math.random() * 4,
-        vy: -(14 + Math.random() * 6),
-        emoji: sprite.emoji,
-        color: sprite.color,
-        r: 22,
+    if (REDUCED_MOTION) return undefined;
+    const trail = trailRef.current.getContext("2d");
+    const sky = skyRef.current.getContext("2d");
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    let w;
+    let h;
+    function resize() {
+      w = window.innerWidth;
+      h = window.innerHeight;
+      [trailRef.current, skyRef.current].forEach((c) => {
+        c.width = w * dpr;
+        c.height = h * dpr;
+        c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
       });
-      spawnCount++;
     }
+    resize();
 
-    function tick() {
-      if (!running) return;
-      ctx.fillStyle = "rgba(10, 15, 12, 0.14)";
-      ctx.fillRect(0, 0, w, h);
+    // Une « carte » par gagnant, qui rebondit en laissant sa trace comme à la fin du solitaire.
+    const S = 58;
+    const cards = winners.map((p) => {
+      const c = document.createElement("canvas");
+      c.width = c.height = S * 2;
+      const x = c.getContext("2d");
+      x.scale(2, 2);
+      x.beginPath();
+      x.roundRect(1.5, 1.5, S - 3, S - 3, 12);
+      x.fillStyle = avatarFor(p).color;
+      x.fill();
+      x.lineWidth = 3;
+      x.strokeStyle = "white";
+      x.stroke();
+      drawEmoji(x, avatarFor(p).emoji, S / 2, S / 2, 36);
+      return c;
+    });
+    const COLORS = ["#F7D154", "#F2716B", "#5AA3E8", "#7CC36A", "#B57BD9", "#FFFFFF", color];
+    let flying = [];
+    let launched = 0;
+    let launchAt = 0;
+    let fadeAt = 0;
+    let rockets = [];
+    let rocketAt = 0;
+    let sparks = [];
+    let confetti = [];
+    let started = false;
+    let last = performance.now();
+    let raf;
 
-      spawnTimer++;
-      if (spawnTimer % 10 === 0 && spawnCount < maxBalls) spawnBall();
-
-      confetti.forEach((c) => {
-        c.y += c.vy;
-        c.x += c.vx;
-        c.rot += c.vrot;
-        if (c.y > h + 20) return;
-        ctx.save();
-        ctx.translate(c.x, c.y);
-        ctx.rotate(c.rot);
-        ctx.fillStyle = c.color;
-        ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
-        ctx.restore();
+    function cannon(x, dir) {
+      for (let i = 0; i < 46; i++)
+        confetti.push({ x, y: h + 10, vx: dir * (2 + Math.random() * 9), vy: -(h / 62) * (0.6 + Math.random() * 0.75), rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4, c: pick(COLORS), s: 6 + Math.random() * 6, f: Math.random() * 6 });
+    }
+    function tick(now) {
+      const k = Math.min(3, (now - last) / 16.7);
+      last = now;
+      sky.clearRect(0, 0, w, h);
+      if (phaseRef.current !== "drum") {
+        if (!started) {
+          started = true;
+          cannon(-5, 1);
+          cannon(w + 5, -1);
+          launchAt = now + 500;
+        }
+        const calm = phaseRef.current === "podium";
+        if (now > launchAt && flying.length < 3) {
+          const dir = launched % 2 ? -1 : 1;
+          flying.push({ card: cards[launched % cards.length], x: w / 2 - S / 2, y: calm ? -S : h * 0.3, vx: dir * (1.6 + Math.random() * 3.6), vy: -Math.random() * 7 });
+          launched += 1;
+          launchAt = now + (calm ? 1300 : 420);
+        }
+        if (now > fadeAt) {
+          fadeAt = now + 160;
+          trail.globalCompositeOperation = "destination-out";
+          trail.fillStyle = "rgba(0,0,0,.05)";
+          trail.fillRect(0, 0, w, h);
+          trail.globalCompositeOperation = "source-over";
+        }
+        flying = flying.filter((b) => {
+          const parts = Math.max(1, Math.round(k * 1.5));
+          for (let i = 0; i < parts; i++) {
+            const d = k / parts;
+            b.vy += 0.5 * d;
+            b.x += b.vx * d;
+            b.y += b.vy * d;
+            if (b.y + S > h) {
+              b.y = h - S;
+              b.vy *= -0.84;
+            }
+            b.gap = (b.gap ?? 99) + Math.hypot(b.vx, b.vy) * d;
+            if (b.gap > 15) {
+              b.gap = 0;
+              trail.drawImage(b.card, b.x, b.y, S, S);
+            }
+          }
+          return b.x > -S && b.x < w;
+        });
+        if (now > rocketAt) {
+          rocketAt = now + (calm ? 1500 : 480) + Math.random() * 300;
+          rockets.push({ x: w * (0.12 + Math.random() * 0.76), y: h, to: h * (0.08 + Math.random() * 0.3), c: pick(COLORS) });
+        }
+      }
+      rockets = rockets.filter((r) => {
+        r.y -= (h / 42) * k;
+        sky.fillStyle = "#FFE9A8";
+        sky.fillRect(r.x - 1.5, r.y, 3, 16);
+        if (r.y > r.to) return true;
+        const ring = Math.random() < 0.4;
+        for (let i = 0; i < 44; i++) {
+          const a = (i / 44) * 6.283;
+          const v = ring ? 5 : 1.5 + Math.random() * 4.5;
+          sparks.push({ x: r.x, y: r.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, c: Math.random() < 0.2 ? "#FFFFFF" : r.c, life: 1 });
+        }
+        beep(70 + Math.random() * 50, 0.2, "sine", 0.06);
+        return false;
       });
-
-      balls.forEach((b) => {
-        b.vy += 0.55;
-        b.x += b.vx;
-        b.y += b.vy;
-
-        if (b.x - b.r < 0) {
-          b.x = b.r;
-          b.vx *= -0.92;
-        }
-        if (b.x + b.r > w) {
-          b.x = w - b.r;
-          b.vx *= -0.92;
-        }
-        if (b.y + b.r > h) {
-          b.y = h - b.r;
-          b.vy *= -0.82;
-        }
-
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-        ctx.fillStyle = b.color;
-        ctx.shadowColor = "rgba(0,0,0,0.3)";
-        ctx.shadowBlur = 8;
-        ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.font = "26px sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(b.emoji, b.x, b.y + 1);
+      sky.globalCompositeOperation = "lighter";
+      sky.lineWidth = 2.5;
+      sky.lineCap = "round";
+      sparks = sparks.filter((s) => {
+        s.life -= 0.017 * k;
+        if (s.life <= 0) return false;
+        s.vx *= Math.pow(0.97, k);
+        s.vy = s.vy * Math.pow(0.97, k) + 0.05 * k;
+        s.x += s.vx * k;
+        s.y += s.vy * k;
+        sky.globalAlpha = s.life;
+        sky.strokeStyle = s.c;
+        sky.beginPath();
+        sky.moveTo(s.x, s.y);
+        sky.lineTo(s.x - s.vx * 3, s.y - s.vy * 3);
+        sky.stroke();
+        return true;
       });
-
+      sky.globalAlpha = 1;
+      sky.globalCompositeOperation = "source-over";
+      confetti = confetti.filter((c) => {
+        c.vx *= Math.pow(0.98, k);
+        c.vy = Math.min(2.6, c.vy + 0.24 * k);
+        c.x += (c.vx + Math.sin(now / 300 + c.f) * 0.7) * k;
+        c.y += c.vy * k;
+        c.rot += c.vr * k;
+        if (c.vy > 0 && c.y > h + 20) return false;
+        sky.save();
+        sky.translate(c.x, c.y);
+        sky.rotate(c.rot);
+        sky.scale(1, Math.cos(now / 130 + c.f));
+        sky.fillStyle = c.c;
+        sky.fillRect(-c.s / 2, -c.s * 0.8, c.s, c.s * 1.6);
+        sky.restore();
+        return true;
+      });
       raf = requestAnimationFrame(tick);
     }
-
     raf = requestAnimationFrame(tick);
-    const panelTimer = setTimeout(() => setShowPanel(true), 1500);
-    fireworks(4);
-
-    function onResize() {
-      w = canvas.width = window.innerWidth;
-      h = canvas.height = window.innerHeight;
-    }
-    window.addEventListener("resize", onResize);
-
+    window.addEventListener("resize", resize);
     return () => {
-      running = false;
       cancelAnimationFrame(raf);
-      clearTimeout(panelTimer);
-      window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", resize);
     };
   }, [celebration]);
 
+  const candidate = celebration.players[face % celebration.players.length] || winners[0];
   return (
-    <div className="fixed inset-0 z-50" style={{ background: "rgba(8,12,10,0.55)" }}>
-      <canvas ref={canvasRef} className="absolute inset-0" />
-      {showPanel && (
-        <div className="absolute inset-0 flex items-center justify-center px-6">
-          <div className="pop-in rounded-3xl px-6 py-6 text-center shadow-2xl w-full" style={{ background: "#FAF3E4", maxWidth: 420 }}>
-            <div className="font-display text-3xl" style={{ color: "#22282A" }}>
-              Victoire !
-            </div>
-            <div className="font-body font-bold mb-1" style={{ color: "#5a5348" }}>
-              {celebration.winnerText}
+    <div className="fixed inset-0 z-50 overflow-hidden" style={{ background: "#10171F" }} onClick={() => phase !== "podium" && setPhase(phase === "drum" ? "hero" : "podium")}>
+      {phase === "drum" ? (
+        <>
+          <div className="spot" style={{ left: "8%", "--a": "-26deg", "--b": "30deg" }} />
+          <div className="spot" style={{ right: "8%", "--a": "26deg", "--b": "-30deg" }} />
+        </>
+      ) : (
+        <div className="win-rays" style={{ background: `repeating-conic-gradient(${color} 0 12deg, transparent 12deg 24deg)` }} />
+      )}
+      <canvas ref={trailRef} className="absolute inset-0" style={{ width: "100%", height: "100%" }} />
+      <canvas ref={skyRef} className="absolute inset-0 pointer-events-none" style={{ width: "100%", height: "100%" }} />
+
+      {phase === "drum" && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6">
+          <div className="font-display text-3xl text-white mb-4">Et la victoire revient à...</div>
+          <div className="wiggle" style={{ fontSize: 110, lineHeight: 1.2 }}>
+            {avatarFor(candidate).emoji}
+          </div>
+          <div className="text-4xl mt-4 rumble">🥁</div>
+        </div>
+      )}
+
+      {phase === "hero" && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6 pointer-events-none">
+          <div className="win-flash" />
+          <div className="flex justify-center">
+            {winners.map((p) => (
+              <div key={p.id} className="win-boom relative">
+                <span className="win-crown">👑</span>
+                <span className="dancer" style={{ fontSize: winners.length > 2 ? 76 : winners.length > 1 ? 104 : 150, lineHeight: 1.15 }}>
+                  {avatarFor(p).emoji}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="win-name font-display text-white" style={{ fontSize: names.length > 14 ? 34 : 52, background: color }}>
+            {names}
+          </div>
+          <div className="win-sub font-display text-2xl text-white">{winners.length > 1 ? "gagnent la partie !" : "gagne la partie !"}</div>
+        </div>
+      )}
+
+      {phase === "podium" && (
+        <div className="absolute inset-0 flex items-center justify-center px-5">
+          <div className="win-panel rounded-3xl px-5 py-6 text-center shadow-2xl w-full overflow-y-auto" style={{ background: "#FAF3E4", maxWidth: 400, maxHeight: "88vh", border: `5px solid ${color}` }}>
+            <div className="font-display text-3xl mb-2" style={{ color: "#22282A" }}>
+              Bravo {names} !
             </div>
             <Podium finalScores={celebration.finalScores} players={celebration.players} lowerWins={celebration.lowerWins} />
-            <button onClick={onClose} className="press px-6 py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#2E9E7E" }}>
+            <button onClick={onClose} className="press shine relative overflow-hidden w-full px-6 py-3 rounded-2xl font-display text-lg text-white" style={{ background: "#22795F" }}>
               Retour à l'accueil
             </button>
           </div>
